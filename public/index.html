@@ -25,7 +25,11 @@
   button:focus-visible,input:focus-visible{outline:2px solid rgb(var(--acc));outline-offset:2px}
   .spin{animation:spin 24s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
-  @media (prefers-reduced-motion:reduce){.spin{animation:none}*{transition:none!important}}
+  @keyframes invIn{0%{opacity:0;transform:translateY(-18px) scale(.95)}60%{opacity:1;transform:translateY(3px) scale(1.01)}100%{opacity:1;transform:none}}
+  @keyframes invRing{0%{box-shadow:0 0 0 0 rgb(var(--acc)/.6)}100%{box-shadow:0 0 0 16px rgb(var(--acc)/0)}}
+  .inv-card{animation:invIn .5s cubic-bezier(.2,.8,.3,1) both}
+  .inv-ring{animation:invRing 1.9s ease-out infinite}
+  @media (prefers-reduced-motion:reduce){.spin,.inv-card,.inv-ring{animation:none!important}*{transition:none!important}}
   ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgb(var(--line));border-radius:3px}
 </style>
 </head>
@@ -216,6 +220,38 @@ function SearchBox({ onAdd, onPlay, big, queueIds }) {
     </div>
   );
 }
+
+const InviteCard = ({ iv, busy, i, onJoin, onNo }) => {
+  const joining = busy === iv.id + ":y", declining = busy === iv.id + ":n", hue = iv.from.hue == null ? 265 : iv.from.hue;
+  return (
+    <div className="inv-card pointer-events-auto relative overflow-hidden rounded-3xl border border-line2 bg-surf2/95 backdrop-blur-xl shadow-2xl shadow-black/60" style={{ animationDelay: `${i * 90}ms` }} role="alertdialog" aria-label={`${iv.from.name} te está invitando a ${iv.room.name}`}>
+      <div className="absolute inset-0 pointer-events-none" style={{ background: `radial-gradient(110% 80% at 0% 0%, hsl(${hue} 80% 60% / .22), transparent 62%)` }} />
+      <div className="relative p-4">
+        <div className="flex items-center gap-3.5">
+          <span className="relative shrink-0 w-12 h-12">
+            <span className="inv-ring absolute inset-0 rounded-full" />
+            <Av u={{ photo: iv.from.photo, h: hue }} cls="w-12 h-12 relative ring-2 ring-surf2" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] leading-tight truncate"><span className="font-bold text-hi">{iv.from.name}</span> <span className="text-mut text-sm">#{iv.from.tag}</span></p>
+            <p className="text-sm text-tx2 mt-0.5">te está invitando a escuchar música juntos</p>
+          </div>
+        </div>
+        <div className="mt-3.5 flex items-center gap-3 rounded-2xl bg-ink/55 border border-line px-3 py-2.5">
+          <span className="w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-acc/15 text-acc3"><Ic d={P.note} s={20} /></span>
+          <span className="min-w-0 flex-1"><span className="block font-semibold text-hi truncate">{iv.room.name}</span><span className="block text-xs text-mut">{iv.room.is_private ? "Sala privada" : "Sala pública"}</span></span>
+          {iv.count > 0 && <span className="text-xs text-tx3 tabular-nums shrink-0">{iv.count}/6 dentro</span>}
+        </div>
+        <div className="mt-3.5 flex gap-2">
+          <button onClick={onNo} disabled={!!busy} className="px-4 py-2.5 rounded-xl border border-line2 text-sm text-tx2 hover:bg-hov/5 transition-colors disabled:opacity-50">{declining ? "Rechazando…" : "Rechazar"}</button>
+          <button onClick={onJoin} disabled={!!busy} className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors disabled:opacity-70 flex items-center justify-center gap-2">
+            {joining ? <><span className="w-4 h-4 rounded-full border-2 border-onacc/30 border-t-onacc animate-spin" />Entrando…</> : <>Unirte a la sala</>}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 function App() {
   const [mode, setMode] = useState("start"); // start | playing
@@ -423,7 +459,7 @@ function App() {
     const ids = friends.filter(f => rInv.includes(fKey(f))).map(f => f.uid);
     const { data, error } = await sb.rpc("create_room", { p_name: name, p_priv: rPriv, p_invitees: ids });
     if (error) { setRErr(error.message); return; }
-    roomRow.current = data; await refreshRoom(data); syncSig.current = sigOf(queue, idx, playing); pushRoom();
+    roomRow.current = data; signalInvites(ids); await refreshRoom(data); syncSig.current = sigOf(queue, idx, playing); pushRoom();
     setRName(""); setRInv([]); setRErr("");
   };
   const copyUrl = () => { try { navigator.clipboard.writeText(room.url); } catch (e) {} say("Enlace copiado"); };
@@ -652,7 +688,8 @@ function App() {
   const dotCls = (f) => { const p = presOf(f); return p ? (STATUS.find(x => x.id === p.status) || STATUS[0]).c : "bg-mut2"; };
   const markRead = (fu) => { const l = dms[fu] || []; if (!l.length) return; const t = ts(l[l.length - 1]); setReads(r => { if ((r[fu] || 0) >= t) return r; const n = { ...r, [fu]: t }; try { localStorage.setItem("tuki.reads." + uid, JSON.stringify(n)); } catch (e) {} return n; }); };
   const askNotif = () => { try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {} };
-  const [invIn, setInvIn] = useState([]);
+  const [invIn, setInvIn] = useState([]), [invBusy, setInvBusy] = useState(null);
+  const seenInv = useRef(null), loadInvitesRef = useRef(() => {});
   const fmtT = (x) => new Date(x).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
   const fmtD = (x) => new Date(x).toLocaleDateString("es", { day: "numeric", month: "short" });
   const dmList = (f) => (dms[f.uid] || []).map(m => ({ who: m.sender_id === uid ? "Tú" : f.name, text: m.text, day: fmtD(m.created_at), t: fmtT(m.created_at) }));
@@ -660,9 +697,40 @@ function App() {
     const { data } = await sb.from("friendships").select("friend:profiles!friendships_friend_id_fkey(id,name,tag,hue,photo)").eq("user_id", uid);
     setFriends((data || []).filter(r => r.friend).map(r => ({ uid: r.friend.id, name: r.friend.name, id: r.friend.tag, h: r.friend.hue, photo: r.friend.photo, on: false })));
   };
+  // Avisa de una invitación nueva: sonido, vibración y notificación del sistema si la pestaña está oculta
+  const notifyInvite = (iv) => {
+    ping();
+    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
+    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+      try { new Notification(`${iv.from.name} te está invitando`, { body: `Únete a la sala “${iv.room.name}”`, tag: "inv-" + iv.id }); } catch (e) {}
+    }
+  };
   const loadInvites = async () => {
-    const { data } = await sb.from("room_invites").select("id,room:rooms(id,name),from:profiles!room_invites_from_id_fkey(name,tag)").eq("to_id", uid).eq("status", "pending");
-    setInvIn((data || []).filter(x => x.room && x.from));
+    if (!sb || !uid) return;
+    const { data, error } = await sb.from("room_invites").select("id,room:rooms(id,name,is_private,closed),from:profiles!room_invites_from_id_fkey(name,tag,hue,photo)").eq("to_id", uid).eq("status", "pending");
+    if (error) return;
+    let list = (data || []).filter(x => x.room && x.from && !x.room.closed);
+    const counts = {};
+    try {
+      const ids = list.map(x => x.room.id);
+      if (ids.length) { const r = await sb.from("room_members").select("room_id").in("room_id", ids); (r.data || []).forEach(m => { counts[m.room_id] = (counts[m.room_id] || 0) + 1; }); }
+    } catch (e) {}
+    list = list.map(x => ({ ...x, count: counts[x.room.id] || 0 }));
+    setInvIn(list);
+    const seen = seenInv.current, fresh = seen ? list.filter(x => !seen.has(x.id)) : [];
+    seenInv.current = new Set(list.map(x => x.id));
+    if (fresh.length) notifyInvite(fresh[0]);
+  };
+  loadInvitesRef.current = loadInvites;
+  // Avisa en el instante a cada invitado (Broadcast: no depende de la base de datos)
+  const signalInvites = (ids) => {
+    (ids || []).forEach(id => {
+      try {
+        const c = sb.channel("inbox-" + id);
+        c.subscribe(st => { if (st === "SUBSCRIBED") c.send({ type: "broadcast", event: "invite", payload: { from: uid, t: Date.now() } }); });
+        setTimeout(() => { try { sb.removeChannel(c); } catch (e) {} }, 4000);
+      } catch (e) {}
+    });
   };
   const refreshRoom = async (r) => {
     const P = "id,name,tag,hue,photo";
@@ -676,9 +744,12 @@ function App() {
     setMsgs((ms.data || []).map(x => ({ who: x.p ? x.p.name : "?", text: x.text })));
   };
   const respondInvite = async (iv, ok) => {
+    if (invBusy) return;
+    setInvBusy(iv.id + (ok ? ":y" : ":n"));
     const { data, error } = await sb.rpc("respond_invite", { p_invite: iv.id, p_accept: ok });
+    setInvBusy(null);
     setInvIn(l => l.filter(x => x.id !== iv.id));
-    if (error) { say(error.message); return; }
+    if (error) { say(error.message); loadInvites(); return; }
     if (ok) { const r = await sb.from("rooms").select("*").eq("id", data).single(); if (r.data) { await enterRoom(r.data); say("Te uniste a la sala"); } }
   };
   const syncSig = useRef(""), applyRef = useRef(null);
@@ -734,7 +805,6 @@ function App() {
         if (!viewing) { if (nfRef.current.msg) ping(); setDmToast({ f: f || { uid: m.sender_id, name: "Nuevo mensaje", id: "", h: 265 }, text: m.text }); }
         if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(f ? f.name : "Tuki", { body: m.text, tag: "dm-" + m.sender_id }); } catch (e) {} }
       })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, () => { loadInvites(); ping(); say("Te invitaron a una sala"); })
       .on("postgres_changes", { event: "*", schema: "public", table: "room_invites" }, rr)
       .on("postgres_changes", { event: "*", schema: "public", table: "room_members" }, rr)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, ({ new: m }) => {
@@ -750,6 +820,22 @@ function App() {
     return () => { sb.removeChannel(ch); };
   }, [uid]);
 
+  // Invitaciones en tiempo real: Broadcast (instantáneo) + cambios de la base de datos + respaldo por si se corta la conexión
+  useEffect(() => {
+    if (!sb || !uid) return;
+    const go = () => loadInvitesRef.current();
+    const inbox = sb.channel("inbox-" + uid).on("broadcast", { event: "invite" }, go).subscribe(st => { if (st === "SUBSCRIBED") go(); });
+    const db = sb.channel("inv-" + uid)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, go)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, go)
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "room_invites" }, go)
+      .subscribe();
+    const poll = setInterval(() => { if (!document.hidden) go(); }, 12000);
+    const back = () => { if (!document.hidden) go(); };
+    document.addEventListener("visibilitychange", back); window.addEventListener("focus", back); window.addEventListener("online", back);
+    return () => { clearInterval(poll); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); window.removeEventListener("online", back); sb.removeChannel(inbox); sb.removeChannel(db); seenInv.current = null; };
+  }, [uid]);
+
   const playingMode = mode === "playing";
   const showPanel = playingMode && panel;
   const plV = playlists.find(x => x.id === plView);
@@ -761,7 +847,7 @@ function App() {
   useEffect(() => { if (uid) setReads(ls("tuki.reads." + uid, {})); }, [uid]);
   useEffect(() => { if (dm && !document.hidden) markRead(dm.uid); }, [dm, dms]);
   useEffect(() => { if (chat && chatTab === "sala") setRoomUnread(0); }, [chat, chatTab, msgs.length]);
-  useEffect(() => { document.title = (totalUnread ? `(${totalUnread}) ` : "") + "Tuki · música en sala"; }, [totalUnread]);
+  useEffect(() => { const n = totalUnread + invIn.length; document.title = (n ? `(${n}) ` : "") + "Tuki · música en sala"; }, [totalUnread, invIn.length]);
   useEffect(() => { if (!dmToast) return; const t = setTimeout(() => setDmToast(null), 5000); return () => clearTimeout(t); }, [dmToast]);
   useEffect(() => { const h = () => { if (!document.hidden && dmRef.current) markRead(dmRef.current.uid); }; document.addEventListener("visibilitychange", h); return () => document.removeEventListener("visibilitychange", h); });
   // Presencia: quién está en línea y qué escucha
@@ -1378,24 +1464,25 @@ function App() {
             </div>
             <p className="text-xs text-mut mb-5">{rPriv ? "Solo tus amigos la ven y tienen que solicitar entrar. Tú decides si los aceptas." : "Solo tus amigos la ven y pueden unirse directamente."}</p>
             <div className="flex items-baseline justify-between mb-2">
-              <span className="text-sm text-tx3">Invitar amigos conectados</span>
+              <span className="text-sm text-tx3">Invitar amigos</span>
               <span className="text-xs text-mut tabular-nums">{1 + rInv.length}/6 personas</span>
             </div>
             <ul className="space-y-1 mb-3">
-              {friends.map(f => {
-                const k = fKey(f), sel = rInv.includes(k), dis = !f.on || (!sel && rInv.length >= 5);
+              {friends.length === 0 && <li className="text-sm text-mut py-3 text-center">Aún no tienes amigos agregados. Puedes crear la sala y compartir el enlace.</li>}
+              {friends.slice().sort((a, b) => (presOf(b) ? 1 : 0) - (presOf(a) ? 1 : 0)).map(f => {
+                const k = fKey(f), sel = rInv.includes(k), on = !!presOf(f), dis = !sel && rInv.length >= 5;
                 return (
                   <li key={k}>
                     <button type="button" disabled={dis} onClick={() => toggleInv(k)} aria-pressed={sel} className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${sel ? "bg-surf2" : "hover:bg-surf2"} disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}>
                       <span className="w-9 h-9 rounded-full shrink-0" style={art(f)} />
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${f.on ? "text-ok" : "text-mut"}`}>{f.on ? "Conectado" : "Desconectado"}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${on ? "text-ok" : "text-mut"}`}>{on ? "Conectado: le llegará al instante" : "Desconectado: la verá al entrar"}</span></span>
                       <span className={`w-5 h-5 rounded-md border grid place-items-center ${sel ? "bg-acc border-transparent text-onacc" : "border-line2"}`}>{sel && <Ic d="M5 12l5 5L20 7" s={14} />}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <p className="text-xs text-mut mb-2">Cada invitado recibe una solicitud y puede rechazarla. También puedes crear la sala sin invitar a nadie y compartir el enlace.</p>
+            <p className="text-xs text-mut mb-2">A tus amigos les aparece la invitación en su Tuki con un botón para unirse, sin copiar ningún enlace. También puedes crear la sala sin invitar a nadie y compartir el enlace.</p>
             <p className="h-5 text-sm text-neg">{rErr}</p>
             <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear sala</button>
           </form>
@@ -1547,7 +1634,12 @@ function App() {
         </div>
       )}
 
-      {invIn.length > 0 && <div className="fixed z-[75] top-4 right-4 space-y-2 w-72">{invIn.map(iv => <div key={iv.id} className="rounded-2xl bg-surf2 border border-line2 p-3 shadow-2xl shadow-black/60"><p className="text-sm"><span className="font-semibold">{iv.from.name} #{iv.from.tag}</span> te invita a <span className="text-acc3">{iv.room.name}</span></p><div className="flex gap-2 mt-2"><button onClick={() => respondInvite(iv, false)} className="flex-1 py-1.5 rounded-xl border border-line2 text-sm hover:bg-hov/5">Rechazar</button><button onClick={() => respondInvite(iv, true)} className="flex-1 py-1.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Unirme</button></div></div>)}</div>}
+      {invIn.length > 0 && (
+        <div className="fixed z-[80] top-[max(0.75rem,env(safe-area-inset-top))] inset-x-3 sm:inset-x-auto sm:right-4 sm:w-[372px] space-y-2.5 pointer-events-none" role="region" aria-live="assertive" aria-label="Invitaciones a salas">
+          {invIn.slice(0, 3).map((iv, i) => <InviteCard key={iv.id} iv={iv} i={i} busy={invBusy} onJoin={() => respondInvite(iv, true)} onNo={() => respondInvite(iv, false)} />)}
+          {invIn.length > 3 && <div className="pointer-events-auto mx-auto w-fit px-3 py-1 rounded-full bg-surf2 border border-line2 text-xs text-tx3">y {invIn.length - 3} invitación{invIn.length - 3 > 1 ? "es" : ""} más</div>}
+        </div>
+      )}
       {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
