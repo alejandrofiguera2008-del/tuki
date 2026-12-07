@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script>tailwind.config={theme:{extend:{colors:Object.fromEntries("ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg".split(" ").map(n=>[n,`rgb(var(--${n}) / <alpha-value>)`]))}}}</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
@@ -68,7 +69,27 @@ const Sw = ({ on, set, label, hint, extra }) => (
 );
 const inp = "w-full bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2";
 const lab = "block text-sm text-tx3 mb-1";
-const DEMO_USER = { email: "pana@gmail.com", name: "Pana", id: "TUKI", pass: "tuki1234", h: 265 };
+// ===== CUENTAS (Supabase) =====
+// Pega aquí los datos de tu proyecto: Supabase → Project Settings → API.
+const SUPABASE_URL = "https://vbypnbdemekhpufmwzbe.supabase.co";      // ej: "https://abcdxyz.supabase.co"
+const SUPABASE_ANON_KEY = "sb_publishable_YxAbyTbZVX5q_ArLOPrw4g_IUu0HN66"; // clave "publishable" (nunca pongas la secret ni la service_role)
+// Redes para entrar. Deja solo las que activaste en Supabase → Authentication → Providers.
+const AUTH_PROVIDERS = [["google", "Google"], ["discord", "Discord"]];
+const sb = (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const REDIRECT = window.location.origin + window.location.pathname;
+const NO_SB = "Falta conectar la base de datos. Revisa SUPABASE_URL y SUPABASE_ANON_KEY en el código.";
+const toAcct = (p, u) => ({ uid: p.id, email: u.email || "", name: p.name, id: p.tag, h: p.hue, photo: p.photo, nameAt: p.name_changed_at ? new Date(p.name_changed_at).getTime() : 0, hasPw: ((u.app_metadata || {}).providers || []).includes("email") });
+const authErr = (e) => {
+  const m = ((e && e.message) || "").toLowerCase();
+  if (m.includes("invalid login")) return "Correo o contraseña incorrectos";
+  if (m.includes("not confirmed")) return "Primero confirma tu correo: te enviamos un enlace";
+  if (m.includes("already registered")) return "Ya existe una cuenta con ese correo";
+  if (m.includes("rate limit") || m.includes("too many") || (e && e.status === 429)) return "Demasiados intentos. Espera unos minutos";
+  if (m.includes("password") && (m.includes("least") || m.includes("weak"))) return "La contraseña es demasiado débil";
+  if (m.includes("same password") || m.includes("different from the old")) return "La nueva contraseña debe ser distinta a la actual";
+  if (m.includes("fetch") || m.includes("network")) return "Sin conexión. Revisa tu internet";
+  return "No se pudo completar. Inténtalo de nuevo";
+};
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
 const chip = (on) => `flex-1 py-2.5 rounded-xl border text-sm transition-colors ${on ? "bg-acc text-onacc border-transparent font-semibold" : "border-line bg-ink text-tx2 hover:bg-surf2"}`;
@@ -265,8 +286,11 @@ function App() {
     { id: 3, name: "Carretera", h: 200, ids: [4, 7, 1, 8] },
   ]));
   useEffect(() => { try { localStorage.setItem("tuki.pl", JSON.stringify(playlists)); } catch (e) {} }, [playlists]);
-  const [users, setUsers] = useState([DEMO_USER]);
-  const [acct, setAcct] = useState(DEMO_USER);
+  const [acct, setAcct] = useState(null);
+  const [authReady, setAuthReady] = useState(!sb);
+  const [busy, setBusy] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [sentTo, setSentTo] = useState("");
   const [aView, setAView] = useState("login");
   const [af, setAf] = useState({ ident: "", email: "", name: "", id: "", pass: "", pass2: "" });
   const [aErr, setAErr] = useState("");
@@ -276,11 +300,40 @@ function App() {
   const [pv, setPv] = useState(null);
   const [pf, setPf] = useState({ url: "", name: "", code: "", cp: "", np: "", np2: "" });
   const [pErr, setPErr] = useState({});
-  const [codeSent, setCodeSent] = useState(null);
   const setP = (k, v) => { setPf(f => ({ ...f, [k]: v })); setPErr({}); };
   const setN = (k) => (v) => setNf(n => ({ ...n, [k]: v }));
   useEffect(() => { try { localStorage.setItem("tuki.nf", JSON.stringify(nf)); localStorage.setItem("tuki.pref", JSON.stringify(pref)); } catch (e) {} }, [nf, pref]);
   const setF = (k, v) => { setAf(f => ({ ...f, [k]: v })); setAErr(""); };
+  const loadProfile = async (user) => {
+    const { data, error } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
+    if (data) { setAcct(toAcct(data, user)); return; }
+    if (error) { setAcct(null); return; }
+    // Respaldo: si el perfil no existe (cuenta anterior al SQL), se crea aquí.
+    const md = user.user_metadata || {};
+    const name = String(md.username || md.full_name || md.name || (user.email || "").split("@")[0] || "Usuario").trim().slice(0, 16) || "Usuario";
+    for (let i = 0; i < 5; i++) {
+      const row = { id: user.id, name, tag: Math.random().toString(36).slice(2, 6).toUpperCase(), hue: Math.floor(Math.random() * 360), photo: md.avatar_url || null };
+      const r = await sb.from("profiles").insert(row).select().single();
+      if (r.data) { setAcct(toAcct(r.data, user)); return; }
+      if (!r.error || r.error.code !== "23505") break;
+    }
+    setAcct(null);
+  };
+  useEffect(() => {
+    if (!sb) return;
+    let alive = true;
+    const { data: sub } = sb.auth.onAuthStateChange((ev, session) => {
+      if (ev === "PASSWORD_RECOVERY") { setRecovering(true); setModal("perfil"); }
+      if (ev === "TOKEN_REFRESHED") return;
+      // Se difiere para no bloquear el cliente de Supabase dentro de su propio callback.
+      setTimeout(() => {
+        if (!alive) return;
+        if (!session) { setAcct(null); setAuthReady(true); return; }
+        loadProfile(session.user).finally(() => { if (alive) setAuthReady(true); });
+      }, 0);
+    });
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+  }, []);
   ICON_SCALE = { s: 0.82, m: 1, l: 1.2 }[isz] || 1;
   useLayoutEffect(() => { document.documentElement.style.fontSize = fs + "px"; }, [fs]);
   useLayoutEffect(() => {
@@ -408,7 +461,17 @@ function App() {
   };
   const closeRoom = () => { setRoom(null); setModal(null); say("Sala cerrada"); };
   const lockMs = acct && acct.nameAt ? Math.max(0, acct.nameAt + 48 * 3600000 - Date.now()) : 0;
-  const updAcct = (patch) => { const n = { ...acct, ...patch }; setAcct(n); setUsers(l => l.map(u => (u.email === acct.email ? n : u))); };
+  const updAcct = async (patch) => {
+    const prev = acct;
+    if (!prev || !sb) return { message: "no session" };
+    setAcct({ ...prev, ...patch });
+    const row = {};
+    if ("photo" in patch) row.photo = patch.photo;
+    if ("name" in patch) row.name = patch.name;
+    const { error } = await sb.from("profiles").update(row).eq("id", prev.uid);
+    if (error) { setAcct(prev); say("No se pudo guardar el cambio"); return error; }
+    return null;
+  };
   const onFile = (e) => {
     const f = e.target.files && e.target.files[0]; e.target.value = "";
     if (!f) return;
@@ -436,51 +499,93 @@ function App() {
     im.onerror = () => setPErr({ photo: "No se pudo cargar esa imagen. Revisa el enlace." });
     im.src = u;
   };
-  const sendCode = (e) => {
+  const changeName = async (e) => {
     e.preventDefault();
     const n = pf.name.trim();
-    if (lockMs > 0) return;
+    if (lockMs > 0 || busy) return;
     if (!n) { setPErr({ name: "Escribe el nuevo nombre de usuario" }); return; }
     if (n === acct.name) { setPErr({ name: "Ese ya es tu nombre de usuario" }); return; }
-    if (users.some(u => u.email !== acct.email && u.name.toLowerCase() === n.toLowerCase())) { setPErr({ name: "Ese nombre de usuario ya está en uso" }); return; }
-    setCodeSent(String(100000 + Math.floor(Math.random() * 900000))); say(`Enviamos un código a ${maskMail(acct.email)}`);
+    setBusy(true);
+    const av = await sb.rpc("name_available", { p_name: n, p_tag: acct.id });
+    if (av.data === false) { setBusy(false); setPErr({ name: `${n} #${acct.id} ya existe. Prueba con otro nombre` }); return; }
+    const err = await updAcct({ name: n, nameAt: Date.now() });
+    setBusy(false);
+    if (err) { setPErr({ name: /name_locked/.test(err.message || "") ? "Aún no puedes cambiarlo de nuevo" : err.code === "23505" ? "Ese nombre ya está en uso" : "No se pudo guardar. Inténtalo de nuevo" }); return; }
+    setPf(f => ({ ...f, name: "" })); say("Nombre de usuario actualizado");
   };
-  const confirmName = (e) => {
-    e.preventDefault();
-    if (pf.code.trim() !== codeSent) { setPErr({ name: "El código no es correcto" }); return; }
-    updAcct({ name: pf.name.trim(), nameAt: Date.now() }); setCodeSent(null); setPf(f => ({ ...f, name: "", code: "" })); say("Nombre de usuario actualizado");
-  };
-  const doPass = (e) => {
-    e.preventDefault();
-    if (pf.cp !== acct.pass) { setPErr({ pass: "La contraseña actual no es correcta" }); return; }
+  const doPass = async (e) => {
+    e.preventDefault(); if (busy) return;
+    if (!pf.cp) { setPErr({ pass: "Escribe tu contraseña actual" }); return; }
     if (pf.np.length < 8) { setPErr({ pass: "La nueva contraseña debe tener al menos 8 caracteres" }); return; }
     if (pf.np === pf.cp) { setPErr({ pass: "La nueva contraseña debe ser distinta a la actual" }); return; }
     if (pf.np !== pf.np2) { setPErr({ pass: "Las contraseñas nuevas no coinciden" }); return; }
-    updAcct({ pass: pf.np }); setPv(null); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); say("Contraseña actualizada");
+    setBusy(true);
+    const chk = await sb.auth.signInWithPassword({ email: acct.email, password: pf.cp });
+    if (chk.error) { setBusy(false); setPErr({ pass: "La contraseña actual no es correcta" }); return; }
+    const { error } = await sb.auth.updateUser({ password: pf.np });
+    setBusy(false);
+    if (error) { setPErr({ pass: authErr(error) }); return; }
+    setPv(null); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); say("Contraseña actualizada");
   };
   const goAuth = (v) => { setAView(v); setAErr(""); setASent(false); setShowPw(false); setAf({ ident: "", email: "", name: "", id: "", pass: "", pass2: "" }); };
-  const doLogin = (e) => {
-    e.preventDefault();
-    const q = af.ident.trim().toLowerCase();
-    if (!q || !af.pass) { setAErr("Escribe tu correo o usuario y tu contraseña"); return; }
-    const u = users.find(x => (x.email.toLowerCase() === q || x.name.toLowerCase() === q) && x.pass === af.pass);
-    if (!u) { setAErr("Usuario o contraseña incorrectos"); return; }
-    setAcct(u); goAuth("login"); say(`Hola de nuevo, ${u.name}`);
+  const doLogin = async (e) => {
+    e.preventDefault(); if (busy) return;
+    const email = af.ident.trim().toLowerCase();
+    if (!email || !af.pass) { setAErr("Escribe tu correo y tu contraseña"); return; }
+    if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
+    if (!sb) { setAErr(NO_SB); return; }
+    setBusy(true);
+    const { error } = await sb.auth.signInWithPassword({ email, password: af.pass });
+    setBusy(false);
+    if (error) { setAErr(authErr(error)); return; }
+    goAuth("login"); say("Sesión iniciada");
   };
-  const doRegister = (e) => {
-    e.preventDefault();
+  const doRegister = async (e) => {
+    e.preventDefault(); if (busy) return;
     const email = af.email.trim().toLowerCase(), name = af.name.trim(), id = af.id.trim().toUpperCase();
     if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
     if (!name || !id) { setAErr("Elige un nombre de usuario y un ID"); return; }
     if (af.pass.length < 8) { setAErr("La contraseña debe tener al menos 8 caracteres"); return; }
     if (af.pass !== af.pass2) { setAErr("Las contraseñas no coinciden"); return; }
-    if (users.some(u => u.email.toLowerCase() === email)) { setAErr("Ya existe una cuenta con ese correo"); return; }
-    if (users.some(u => u.name.toLowerCase() === name.toLowerCase())) { setAErr("Ese nombre de usuario ya está en uso"); return; }
-    const u = { email, name, id, pass: af.pass, h: Math.floor(Math.random() * 360) };
-    setUsers(l => [...l, u]); setAcct(u); goAuth("login"); say(`Cuenta creada. ¡Bienvenido, ${name}!`);
+    if (!sb) { setAErr(NO_SB); return; }
+    setBusy(true);
+    const av = await sb.rpc("name_available", { p_name: name, p_tag: id });
+    if (av.data === false) { setBusy(false); setAErr(`${name} #${id} ya existe. Cambia el nombre o el ID`); return; }
+    const { data, error } = await sb.auth.signUp({ email, password: af.pass, options: { data: { username: name, tag: id }, emailRedirectTo: REDIRECT } });
+    setBusy(false);
+    if (error) { setAErr(authErr(error)); return; }
+    if (data.user && data.user.identities && data.user.identities.length === 0) { setAErr("Ya existe una cuenta con ese correo"); return; }
+    if (!data.session) { setSentTo(email); goAuth("confirm"); return; }
+    goAuth("login"); say(`Cuenta creada. ¡Bienvenido, ${name}!`);
   };
-  const doForgot = (e) => { e.preventDefault(); if (!EMAIL_RE.test(af.email.trim())) { setAErr("Escribe un correo válido"); return; } setASent(true); };
-  const logout = () => { setAcct(null); setPv(null); setCodeSent(null); goAuth("login"); say("Sesión cerrada"); };
+  const doForgot = async (e) => {
+    e.preventDefault(); if (busy) return;
+    const email = af.email.trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
+    if (!sb) { setAErr(NO_SB); return; }
+    setBusy(true);
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: REDIRECT });
+    setBusy(false);
+    if (error && /rate|too many/i.test(error.message || "")) { setAErr(authErr(error)); return; }
+    setASent(true);
+  };
+  const doOAuth = async (provider) => {
+    if (!sb) { setAErr(NO_SB); return; }
+    setAErr("");
+    const { error } = await sb.auth.signInWithOAuth({ provider, options: { redirectTo: REDIRECT } });
+    if (error) setAErr(authErr(error));
+  };
+  const doRecover = async (e) => {
+    e.preventDefault(); if (busy) return;
+    if (pf.np.length < 8) { setPErr({ pass: "La contraseña debe tener al menos 8 caracteres" }); return; }
+    if (pf.np !== pf.np2) { setPErr({ pass: "Las contraseñas no coinciden" }); return; }
+    setBusy(true);
+    const { error } = await sb.auth.updateUser({ password: pf.np });
+    setBusy(false);
+    if (error) { setPErr({ pass: authErr(error) }); return; }
+    setRecovering(false); setPf(f => ({ ...f, np: "", np2: "" })); say("Contraseña actualizada");
+  };
+  const logout = async () => { if (sb) await sb.auth.signOut(); setAcct(null); setPv(null); goAuth("login"); say("Sesión cerrada"); };
   const playList = (pl, stay) => {
     const songs = pl.ids.map(id => findSong(id)).filter(Boolean);
     if (!songs.length) { say("Esta playlist está vacía"); return; }
@@ -841,11 +946,23 @@ function App() {
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-surf border border-line p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Perfil">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-bold">{acct ? "Perfil" : aView === "forgot" ? "Recuperar contraseña" : "Tu cuenta"}</h2>
+              <h2 className="text-xl font-bold">{recovering ? "Nueva contraseña" : acct ? "Perfil" : aView === "forgot" ? "Recuperar contraseña" : aView === "confirm" ? "Revisa tu correo" : "Tu cuenta"}</h2>
               <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
 
-            {acct ? (
+            {!authReady ? (
+              <p className="text-sm text-mut py-10 text-center">Cargando tu sesión…</p>
+            ) : recovering ? (
+              <form onSubmit={doRecover}>
+                <p className="text-sm text-mut mb-4">Elige una contraseña nueva para tu cuenta.</p>
+                <label className={lab} htmlFor="rc1">Contraseña nueva <span className="text-mut2">(mínimo 8 caracteres)</span></label>
+                <input id="rc1" type="password" autoFocus autoComplete="new-password" value={pf.np} onChange={e => setP("np", e.target.value)} className={`${inp} mb-3`} />
+                <label className={lab} htmlFor="rc2">Confirmar contraseña nueva</label>
+                <input id="rc2" type="password" autoComplete="new-password" value={pf.np2} onChange={e => setP("np2", e.target.value)} className={inp} />
+                <p className="min-h-5 mt-2 text-sm text-neg">{pErr.pass}</p>
+                <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Guardando…" : "Guardar contraseña"}</button>
+              </form>
+            ) : acct ? (
               <div>
                 <div className="flex flex-col items-center text-center py-4">
                   <Av u={acct} cls="w-20 h-20" />
@@ -863,7 +980,7 @@ function App() {
                     <label className={lab} htmlFor="np2">Confirmar contraseña nueva</label>
                     <input id="np2" type="password" autoComplete="new-password" value={pf.np2} onChange={e => setP("np2", e.target.value)} className={inp} />
                     <p className="min-h-5 mt-2 text-sm text-neg">{pErr.pass}</p>
-                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Guardar contraseña</button>
+                    <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Guardando…" : "Guardar contraseña"}</button>
                   </form>
                 ) : (
                   <div className="space-y-5 mb-5">
@@ -882,32 +999,23 @@ function App() {
 
                     <div>
                       <div className="text-sm font-semibold mb-1">Nombre de usuario</div>
-                      <p className="text-xs text-mut mb-2">{lockMs > 0 ? `Podrás cambiarlo de nuevo en ${fmtLock(lockMs)}.` : "Puedes cambiarlo una vez cada 48 horas. Lo confirmaremos por correo."}</p>
-                      {!codeSent ? (
-                        <form onSubmit={sendCode} className="flex gap-2">
-                          <input value={pf.name} maxLength={16} disabled={lockMs > 0} onChange={e => setP("name", e.target.value)} placeholder={acct.name} aria-label="Nuevo nombre de usuario" className={`${inp} disabled:opacity-50`} />
-                          <button disabled={lockMs > 0} className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-40 disabled:cursor-not-allowed">Cambiar</button>
-                        </form>
-                      ) : (
-                        <form onSubmit={confirmName}>
-                          <p className="text-sm text-tx2 mb-2">Enviamos un código de 6 dígitos a {maskMail(acct.email)}. Escríbelo para confirmar el cambio a <span className="font-semibold text-hi">{pf.name.trim()}</span>.</p>
-                          <div className="flex gap-2">
-                            <input autoFocus inputMode="numeric" maxLength={6} value={pf.code} onChange={e => setP("code", e.target.value.replace(/\D/g, ""))} placeholder="000000" aria-label="Código de confirmación" className={`${inp} tracking-widest`} />
-                            <button className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Confirmar</button>
-                          </div>
-                          <div className="flex justify-between mt-2 text-xs">
-                            <span className="text-mut2">Demo: el código es {codeSent}</span>
-                            <button type="button" onClick={() => { setCodeSent(null); setP("code", ""); }} className="text-mut hover:text-hi">Cancelar</button>
-                          </div>
-                        </form>
-                      )}
+                      <p className="text-xs text-mut mb-2">{lockMs > 0 ? `Podrás cambiarlo de nuevo en ${fmtLock(lockMs)}.` : "Puedes cambiarlo una vez cada 48 horas."}</p>
+                      <form onSubmit={changeName} className="flex gap-2">
+                        <input value={pf.name} maxLength={16} disabled={lockMs > 0} onChange={e => setP("name", e.target.value)} placeholder={acct.name} aria-label="Nuevo nombre de usuario" className={`${inp} disabled:opacity-50`} />
+                        <button disabled={lockMs > 0 || busy} className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-40 disabled:cursor-not-allowed">Cambiar</button>
+                      </form>
                       <p className="min-h-5 mt-1 text-sm text-neg">{pErr.name}</p>
                     </div>
 
-                    <button onClick={() => { setPv("pass"); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); setPErr({}); }} className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-line hover:bg-surf2 text-sm transition-colors">Cambiar contraseña<Ic d="M9 6l6 6-6 6" s={16} className="text-mut" /></button>
+                    {acct.hasPw && <button onClick={() => { setPv("pass"); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); setPErr({}); }} className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-line hover:bg-surf2 text-sm transition-colors">Cambiar contraseña<Ic d="M9 6l6 6-6 6" s={16} className="text-mut" /></button>}
                   </div>
                 )}
                 <button onClick={logout} className="mt-2 w-full py-3 rounded-2xl border border-line text-neg hover:bg-hov/5 transition-colors">Cerrar sesión</button>
+              </div>
+            ) : aView === "confirm" ? (
+              <div>
+                <p className="text-sm text-tx2">Te enviamos un correo a <span className="font-semibold text-hi">{sentTo}</span>. Abre el enlace para confirmar tu cuenta y volverás aquí con la sesión iniciada. Revisa también la carpeta de spam.</p>
+                <button onClick={() => goAuth("login")} className="mt-5 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Ir a iniciar sesión</button>
               </div>
             ) : aView === "forgot" ? (
               aSent ? (
@@ -921,7 +1029,7 @@ function App() {
                   <label className={lab} htmlFor="fe">Correo electrónico</label>
                   <input id="fe" type="email" autoFocus autoComplete="email" value={af.email} onChange={e => setF("email", e.target.value)} placeholder="tucorreo@gmail.com" className={inp} />
                   <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
-                  <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Enviar enlace</button>
+                  <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Enviando…" : "Enviar enlace"}</button>
                   <button type="button" onClick={() => goAuth("login")} className="mt-2 w-full py-2.5 rounded-xl text-sm text-mut hover:text-hi">Volver</button>
                 </form>
               )
@@ -931,8 +1039,8 @@ function App() {
 
                 {aView === "login" ? (
                   <form onSubmit={doLogin}>
-                    <label className={lab} htmlFor="li">Correo o nombre de usuario</label>
-                    <input id="li" autoFocus autoComplete="username" value={af.ident} onChange={e => setF("ident", e.target.value)} placeholder="tucorreo@gmail.com o shoso" className={`${inp} mb-3`} />
+                    <label className={lab} htmlFor="li">Correo electrónico</label>
+                    <input id="li" type="email" autoFocus autoComplete="email" value={af.ident} onChange={e => setF("ident", e.target.value)} placeholder="tucorreo@gmail.com" className={`${inp} mb-3`} />
                     <label className={lab} htmlFor="lp">Contraseña</label>
                     <input id="lp" type={showPw ? "text" : "password"} autoComplete="current-password" value={af.pass} onChange={e => setF("pass", e.target.value)} className={inp} />
                     <div className="flex items-center justify-between mt-2">
@@ -940,7 +1048,7 @@ function App() {
                       <button type="button" onClick={() => goAuth("forgot")} className="text-sm text-acc3 hover:underline">Olvidé mi contraseña</button>
                     </div>
                     <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
-                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Iniciar sesión</button>
+                    <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Entrando…" : "Iniciar sesión"}</button>
                   </form>
                 ) : (
                   <form onSubmit={doRegister}>
@@ -956,8 +1064,14 @@ function App() {
                     <input id="rp2" type={showPw ? "text" : "password"} autoComplete="new-password" value={af.pass2} onChange={e => setF("pass2", e.target.value)} className={inp} />
                     <button type="button" onClick={() => setShowPw(v => !v)} className="mt-2 text-xs text-mut hover:text-hi">{showPw ? "Ocultar contraseñas" : "Mostrar contraseñas"}</button>
                     <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
-                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear cuenta</button>
+                    <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Creando…" : "Crear cuenta"}</button>
                   </form>
+                )}
+                {AUTH_PROVIDERS.length > 0 && (
+                  <div className="mt-5">
+                    <div className="flex items-center gap-3 text-xs text-mut2"><span className="h-px flex-1 bg-line" />o continúa con<span className="h-px flex-1 bg-line" /></div>
+                    <div className="flex gap-2 mt-3">{AUTH_PROVIDERS.map(([k, l]) => <button key={k} type="button" onClick={() => doOAuth(k)} className="flex-1 py-2.5 rounded-xl border border-line text-sm hover:bg-surf2 transition-colors">{l}</button>)}</div>
+                  </div>
                 )}
               </div>
             )}
