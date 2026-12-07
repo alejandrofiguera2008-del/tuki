@@ -69,6 +69,7 @@ const Sw = ({ on, set, label, hint, extra }) => (
 );
 const inp = "w-full bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2";
 const lab = "block text-sm text-tx3 mb-1";
+const Badge = ({ n, cls = "" }) => <span className={`min-w-[18px] h-[18px] px-1 rounded-full bg-negb text-onneg text-[11px] font-bold leading-none grid place-items-center ${cls}`} aria-label={`${n} sin leer`}>{n > 99 ? "99+" : n}</span>;
 // ===== CUENTAS (Supabase) =====
 // Pega aquí los datos de tu proyecto: Supabase → Project Settings → API.
 const SUPABASE_URL = "https://vbypnbdemekhpufmwzbe.supabase.co";      // ej: "https://abcdxyz.supabase.co"
@@ -250,6 +251,7 @@ function App() {
   const [dm, setDm] = useState(null);
   const [dms, setDms] = useState({});
   const [dmDraft, setDmDraft] = useState("");
+  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null);
   const [delF, setDelF] = useState(null);
   const dmEnd = useRef(null);
   const [room, setRoom] = useState(null);
@@ -339,9 +341,9 @@ function App() {
 
   const isYt = !!(cur && cur.yt);
   const [ytDur, setYtDur] = useState(0);
-  const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({});
+  const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null);
   const curDur = cur ? ((isYt && ytDur) ? ytDur : secs(cur.d)) : 0;
-  stRef.current = { playing, vol, curId: isYt ? cur.id : null };
+  stRef.current = { playing, vol, pos, curId: isYt ? cur.id : null };
   const onEnd = () => {
     if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); }
     else if (loop) { setIdx(0); setPos(0); if (isYt && queue.length === 1) { try { ytRef.current.seekTo(0, true); ytRef.current.playVideo(); } catch (e) {} } }
@@ -383,7 +385,7 @@ function App() {
             e.target.setVolume(st.vol); if (st.vol === 0) e.target.mute(); else e.target.unMute();
             if (st.curId) { ytCur.current = st.curId; if (st.playing) e.target.loadVideoById(st.curId); else e.target.cueVideoById(st.curId); }
           },
-          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); } },
+          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); if (pendSeek.current != null) { try { e.target.seekTo(pendSeek.current, true); } catch (x) {} pendSeek.current = null; } } },
           onError: () => { say("No se puede reproducir este video aquí. Pasando al siguiente."); endRef.current(); },
         },
       });
@@ -639,6 +641,17 @@ function App() {
   // ===== SOCIAL (Supabase): amigos, chat privado, salas e invitaciones =====
   const uid = acct && acct.uid;
   const roomRow = useRef(null);
+  const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null);
+  nfRef.current = nf; dmRef.current = dm; friendsRef.current = friends; membersRef.current = room ? room.members : []; chatRef.current = chat && chatTab === "sala";
+  const ts = (m) => new Date(m.created_at).getTime();
+  const unreadOf = (fu) => (dms[fu] || []).filter(m => m.sender_id !== uid && ts(m) > (reads[fu] || 0)).length;
+  const dmUnread = Object.keys(dms).reduce((n, k) => n + unreadOf(k), 0);
+  const totalUnread = dmUnread + roomUnread;
+  const lastTs = (f) => { const l = dms[f.uid] || []; return l.length ? ts(l[l.length - 1]) : 0; };
+  const presOf = (f) => { const p = online[f.uid]; return p && p.status !== "off" ? p : null; };
+  const dotCls = (f) => { const p = presOf(f); return p ? (STATUS.find(x => x.id === p.status) || STATUS[0]).c : "bg-mut2"; };
+  const markRead = (fu) => { const l = dms[fu] || []; if (!l.length) return; const t = ts(l[l.length - 1]); setReads(r => { if ((r[fu] || 0) >= t) return r; const n = { ...r, [fu]: t }; try { localStorage.setItem("tuki.reads." + uid, JSON.stringify(n)); } catch (e) {} return n; }); };
+  const askNotif = () => { try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {} };
   const [invIn, setInvIn] = useState([]);
   const fmtT = (x) => new Date(x).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
   const fmtD = (x) => new Date(x).toLocaleDateString("es", { day: "numeric", month: "short" });
@@ -671,17 +684,20 @@ function App() {
   const syncSig = useRef(""), applyRef = useRef(null);
   const pushRoom = (p) => {
     if (!sb || !roomRow.current || !uid) return;
-    sb.from("room_state").upsert({ room_id: roomRow.current.id, queue, idx, playing, pos: p == null ? pos : p, sent_at: Date.now(), updated_by: uid }).then(r => { if (r.error) say("No se pudo sincronizar"); });
+    const st = { room_id: roomRow.current.id, queue, idx, playing, pos: p == null ? pos : p, sent_at: Date.now(), updated_by: uid };
+    if (bcRef.current) bcRef.current.send({ type: "broadcast", event: "state", payload: st }); // llega en milisegundos, sin pasar por la base de datos
+    sb.from("room_state").upsert(st).then(r => { if (r.error) say("No se pudo sincronizar"); }); // respaldo para quien entre después
   };
   // Aplica el estado que llegó de otro miembro (cola, canción, play/pausa y posición)
-  applyRef.current = (st) => {
+  applyRef.current = (st, fast) => {
     const q = st.queue || []; q.forEach(regSong);
     const pl = !!st.playing, ix = Math.min(st.idx || 0, Math.max(q.length - 1, 0));
     syncSig.current = sigOf(q, ix, pl);
-    const p = Math.max(0, Math.floor(Number(st.pos) + (pl ? (Date.now() - Number(st.sent_at)) / 1000 : 0)));
+    const p = Math.max(0, Math.floor(Number(st.pos) + (pl ? (fast ? 0.15 : (Date.now() - Number(st.sent_at)) / 1000) : 0)));
     setQueue(q); setIdx(ix); setPlaying(pl); setPos(p);
     if (q.length) setMode("playing");
-    setTimeout(() => { try { if (q[ix] && q[ix].yt && ytReady.current && ytRef.current) ytRef.current.seekTo(p, true); } catch (e) {} }, 1500);
+    // Sin esperas fijas: si ya está cargada la misma canción se salta al instante; si no, al empezar a sonar
+    if (q[ix] && q[ix].yt) { if (ytReady.current && ytRef.current && ytCur.current === q[ix].id) { try { ytRef.current.seekTo(p, true); } catch (e) {} } else pendSeek.current = p; }
   };
   const enterRoom = async (r) => {
     roomRow.current = r; await refreshRoom(r); setModal("sala");
@@ -705,18 +721,31 @@ function App() {
     loadFriends(); loadInvites();
     const jc = localStorage.getItem("tuki.join");
     if (jc) { localStorage.removeItem("tuki.join"); joinByCode(jc); }
-    sb.from("dm_messages").select("*").or(`sender_id.eq.${uid},receiver_id.eq.${uid}`).order("created_at").limit(500).then(({ data }) => {
-      const d = {}; (data || []).forEach(m => { const o = m.sender_id === uid ? m.receiver_id : m.sender_id; (d[o] = d[o] || []).push(m); }); setDms(d);
+    sb.from("dm_messages").select("*").or(`sender_id.eq.${uid},receiver_id.eq.${uid}`).order("created_at", { ascending: false }).limit(500).then(({ data }) => {
+      const d = {}; (data || []).slice().reverse().forEach(m => { const o = m.sender_id === uid ? m.receiver_id : m.sender_id; (d[o] = d[o] || []).push(m); }); setDms(d);
     });
     const rr = () => { if (roomRow.current) refreshRoom(roomRow.current); };
     const ch = sb.channel("tuki-" + uid)
       .on("postgres_changes", { event: "*", schema: "public", table: "friendships", filter: `user_id=eq.${uid}` }, loadFriends)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages", filter: `receiver_id=eq.${uid}` }, ({ new: m }) => { setDms(d => ({ ...d, [m.sender_id]: [...(d[m.sender_id] || []), m] })); ping(); })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "friendships" }, loadFriends)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages", filter: `receiver_id=eq.${uid}` }, ({ new: m }) => {
+        setDms(d => (d[m.sender_id] || []).some(x => x.id === m.id) ? d : { ...d, [m.sender_id]: [...(d[m.sender_id] || []), m] });
+        const f = friendsRef.current.find(x => x.uid === m.sender_id), viewing = dmRef.current && dmRef.current.uid === m.sender_id && !document.hidden;
+        if (!viewing) { if (nfRef.current.msg) ping(); setDmToast({ f: f || { uid: m.sender_id, name: "Nuevo mensaje", id: "", h: 265 }, text: m.text }); }
+        if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(f ? f.name : "Tuki", { body: m.text, tag: "dm-" + m.sender_id }); } catch (e) {} }
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, () => { loadInvites(); ping(); say("Te invitaron a una sala"); })
       .on("postgres_changes", { event: "*", schema: "public", table: "room_invites" }, rr)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_members" }, rr)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, ({ new: m }) => { if (m.user_id !== uid) rr(); })
-      .on("postgres_changes", { event: "*", schema: "public", table: "room_state" }, ({ new: st }) => { if (st && st.room_id && roomRow.current && st.room_id === roomRow.current.id && st.updated_by !== uid) applyRef.current(st); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_members" }, rr)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, ({ new: m }) => {
+        const r = roomRow.current; if (m.user_id === uid || !r || m.room_id !== r.id) return;
+        const mem = membersRef.current.find(x => x.uid === m.user_id);
+        if (!mem) { rr(); return; }
+        setMsgs(l => [...l, { who: mem.name, text: m.text }]);
+        if (nfRef.current.msg) ping();
+        if (!chatRef.current) setRoomUnread(n => n + 1);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_state" }, ({ new: st }) => { if (st && st.room_id && roomRow.current && st.room_id === roomRow.current.id && st.updated_by !== uid && !bcRef.current) applyRef.current(st); })
       .subscribe();
     return () => { sb.removeChannel(ch); };
   }, [uid]);
@@ -728,6 +757,38 @@ function App() {
   const mine = acct || { name: "Invitado", id: "----", h: 265 };
   const st = STATUS.find(x => x.id === me.status) || STATUS[0];
   const musicLine = me.musicMode === "off" ? "" : me.musicMode === "custom" ? me.music : (cur && playing ? `${cur.t} · ${cur.a}` : "");
+  // ===== TIEMPO REAL =====
+  useEffect(() => { if (uid) setReads(ls("tuki.reads." + uid, {})); }, [uid]);
+  useEffect(() => { if (dm && !document.hidden) markRead(dm.uid); }, [dm, dms]);
+  useEffect(() => { if (chat && chatTab === "sala") setRoomUnread(0); }, [chat, chatTab, msgs.length]);
+  useEffect(() => { document.title = (totalUnread ? `(${totalUnread}) ` : "") + "Tuki · música en sala"; }, [totalUnread]);
+  useEffect(() => { if (!dmToast) return; const t = setTimeout(() => setDmToast(null), 5000); return () => clearTimeout(t); }, [dmToast]);
+  useEffect(() => { const h = () => { if (!document.hidden && dmRef.current) markRead(dmRef.current.uid); }; document.addEventListener("visibilitychange", h); return () => document.removeEventListener("visibilitychange", h); });
+  // Presencia: quién está en línea y qué escucha
+  useEffect(() => {
+    if (!sb || !uid) return;
+    const pc = sb.channel("tuki-presence", { config: { presence: { key: uid } } });
+    pc.on("presence", { event: "sync" }, () => { const s = pc.presenceState(), o = {}; Object.keys(s).forEach(k => { o[k] = s[k][s[k].length - 1]; }); setOnline(o); })
+      .subscribe(st => { if (st === "SUBSCRIBED") { presRef.current = pc; pc.track({ status: me.status, song: musicLine }); } });
+    return () => { presRef.current = null; sb.removeChannel(pc); };
+  }, [uid]);
+  useEffect(() => { if (presRef.current) presRef.current.track({ status: me.status, song: musicLine }); }, [me.status, musicLine]);
+  // Sincronización de música por Broadcast (instantánea) + latido del anfitrión cada 3 s para corregir desfases
+  hbRef.current = (h) => { const c = stRef.current; if (!c.playing || c.curId !== h.id) return; const t = h.pos + 0.15; if (Math.abs(c.pos - t) > 1.5) { setPos(Math.floor(t)); try { ytRef.current.seekTo(t, true); } catch (e) {} } };
+  useEffect(() => {
+    if (!sb || !uid || !room) return;
+    const ch = sb.channel("sync-" + room.id, { config: { broadcast: { self: false } } })
+      .on("broadcast", { event: "state" }, ({ payload }) => { if (payload && payload.updated_by !== uid) applyRef.current(payload, true); })
+      .on("broadcast", { event: "hb" }, ({ payload }) => hbRef.current(payload))
+      .subscribe(s => { bcRef.current = s === "SUBSCRIBED" ? ch : null; });
+    return () => { bcRef.current = null; sb.removeChannel(ch); };
+  }, [uid, room && room.id]);
+  const iAmHost = !!(room && room.members.some(m => m.uid === uid && m.host));
+  useEffect(() => {
+    if (!iAmHost) return;
+    const i = setInterval(() => { const c = stRef.current; if (bcRef.current && c.playing && c.curId) bcRef.current.send({ type: "broadcast", event: "hb", payload: { id: c.curId, pos: c.pos } }); }, 3000);
+    return () => clearInterval(i);
+  }, [iAmHost]);
   const artists = [...new Set(CATALOG.map(c => c.a))];
   const hres = CATALOG.filter(c => (!hArt || c.a === hArt) && (c.t + " " + c.a).toLowerCase().includes(hq.trim().toLowerCase()));
   const navBtn = ([l, ic, fn]) => (
@@ -741,7 +802,7 @@ function App() {
 
       {/* Barra superior */}
       <header className="flex items-center gap-3 px-4 pt-4 pb-2 z-20">
-        <button onClick={() => setMenu(true)} className={`${btn} w-11 h-11 bg-surf border border-line`} aria-label="Abrir menú"><Ic d={P.menu} /></button>
+        <button onClick={() => setMenu(true)} className={`${btn} relative w-11 h-11 bg-surf border border-line`} aria-label={dmUnread ? `Abrir menú, ${dmUnread} mensajes sin leer` : "Abrir menú"}><Ic d={P.menu} />{dmUnread > 0 && <Badge n={dmUnread} cls="absolute -top-1.5 -right-1.5 ring-2 ring-ink" />}</button>
         <button onClick={() => setMode("start")} className="font-extrabold tracking-tight text-lg rounded-lg px-1 hover:text-acc3 transition-colors" aria-label="Ir al inicio">tuki</button>
         {room && (
           <button onClick={() => setModal("sala")} className="ml-1 flex items-center gap-2 px-3 h-9 rounded-full bg-surf border border-line text-sm hover:bg-surf2 transition-colors max-w-[50vw]" aria-label="Abrir mi sala">
@@ -825,11 +886,16 @@ function App() {
           <div className="flex items-center gap-3 min-w-0">
           {/* Chat */}
           <div className="relative flex items-center gap-2 mr-auto shrink-0">
-            <button onClick={() => { setChat(v => !v); setMeOpen(false); }} aria-label="Chat" className={`order-2 flex items-center gap-2 px-3 h-9 rounded-full border transition-colors ${chat ? "bg-acc text-onacc border-transparent" : "border-line bg-surf hover:bg-surf2"}`} aria-expanded={chat}>
+            <button onClick={() => { setChat(v => !v); setMeOpen(false); askNotif(); }} aria-label={totalUnread ? `Chat, ${totalUnread} sin leer` : "Chat"} className={`order-2 relative flex items-center gap-2 px-3 h-9 rounded-full border transition-colors ${chat ? "bg-acc text-onacc border-transparent" : "border-line bg-surf hover:bg-surf2"}`} aria-expanded={chat}>
               <Ic d={P.chat} s={16} /><span className="hidden sm:inline text-sm font-semibold">Chat</span>
+              {totalUnread > 0 && !chat && <Badge n={totalUnread} cls="absolute -top-2 -right-2 ring-2 ring-panel" />}
             </button>
             {chat && (
               <div className="absolute bottom-full mb-3 left-0 w-[min(320px,calc(100vw-2rem))] rounded-2xl bg-surf border border-line shadow-2xl shadow-black/60 overflow-hidden">
+                <div className="flex gap-1 p-1.5 border-b border-line" role="tablist">
+                  {[["sala", "Sala", roomUnread], ["priv", "Privados", dmUnread]].map(([k, l, n]) => <button key={k} role="tab" aria-selected={chatTab === k} onClick={() => setChatTab(k)} className={`flex-1 flex items-center justify-center gap-2 py-1.5 rounded-xl text-sm font-semibold transition-colors ${chatTab === k ? "bg-surf2 text-hi" : "text-mut hover:bg-surf2"}`}>{l}{n > 0 && <Badge n={n} />}</button>)}
+                </div>
+                {chatTab === "sala" ? (<>
                 <div className="flex items-center justify-between px-4 py-3 border-b border-line">
                   <span className="font-semibold text-sm">Chat de la sala</span>
                   <button onClick={() => { setSound(v => !v); }} role="switch" aria-checked={sound} className="flex items-center gap-2 text-xs text-tx3 hover:text-hi">
@@ -844,6 +910,17 @@ function App() {
                   <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Escribe a tus panas" className="flex-1 bg-ink rounded-full px-4 py-2 text-sm outline-none placeholder:text-mut2" />
                   <button className={`${btn} w-9 h-9 bg-acc text-onacc`} aria-label="Enviar"><Ic d={P.send} s={16} /></button>
                 </form>
+                </>) : (
+                  <ul className="h-[13.5rem] overflow-y-auto p-1.5">
+                    {[...friends].sort((a, b) => lastTs(b) - lastTs(a)).map(f => { const l = dms[f.uid] || [], last = l[l.length - 1], n = unreadOf(f.uid); return (
+                      <li key={f.uid}><button onClick={() => setDm(f)} className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-surf2 text-left">
+                        <span className="relative shrink-0"><Av u={f} cls="w-9 h-9" /><span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-surf ${dotCls(f)}`} /></span>
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{f.name}</span><span className={`block truncate text-xs ${n ? "text-tx font-semibold" : "text-mut"}`}>{last ? (last.sender_id === uid ? "Tú: " : "") + last.text : "Escríbele algo"}</span></span>
+                        {n > 0 && <Badge n={n} />}
+                      </button></li>); })}
+                    {!friends.length && <li className="text-sm text-mut px-2 py-10 text-center">Agrega amigos desde el menú para chatear.</li>}
+                  </ul>
+                )}
               </div>
             )}
             {/* Perfil y estado */}
@@ -1400,9 +1477,9 @@ function App() {
             <ul className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2 space-y-1">
               {friends.map(f => (
                 <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
-                  <span className="w-10 h-10 rounded-full shrink-0" style={art(f)} />
-                  <span className="min-w-0 flex-1 truncate">{f.name} <span className="text-sm text-mut">#{f.id}</span></span>
-                  <button onClick={() => setDm(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-acc3 hover:bg-hov/5" aria-label={`Chat privado con ${f.name}`} title="Chat privado"><Ic d={P.chat} s={17} /></button>
+                  <span className="relative shrink-0"><Av u={f} cls="w-10 h-10" /><span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ring-2 ring-surf ${dotCls(f)}`} /></span>
+                  <span className="min-w-0 flex-1"><span className="block truncate">{f.name} <span className="text-sm text-mut">#{f.id}</span></span><span className={`block truncate text-xs ${presOf(f) ? "text-acc3" : "text-mut2"}`}>{presOf(f) ? (presOf(f).song ? `♪ ${presOf(f).song}` : (STATUS.find(x => x.id === presOf(f).status) || STATUS[0]).n) : "Desconectado"}</span></span>
+                  <button onClick={() => setDm(f)} className="relative w-9 h-9 grid place-items-center rounded-full text-mut hover:text-acc3 hover:bg-hov/5" aria-label={`Chat privado con ${f.name}`} title="Chat privado"><Ic d={P.chat} s={17} />{unreadOf(f.uid) > 0 && <Badge n={unreadOf(f.uid)} cls="absolute -top-1 -right-1" />}</button>
                   <button onClick={() => setDelF(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Eliminar a ${f.name}`} title="Eliminar amigo"><Ic d={P.x} s={17} /></button>
                 </li>
               ))}
@@ -1436,7 +1513,7 @@ function App() {
       )}
 
       {/* Chat privado */}
-      {modal === "amigos" && dm && (
+      {dm && (
         <div className="fixed inset-0 z-[65] grid place-items-center bg-black/50 p-4" onClick={() => setDm(null)}>
           <div className="w-full max-w-sm rounded-3xl bg-surf2 border border-line2 overflow-hidden shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-label={`Chat privado con ${dm.name}`}>
             <div className="flex items-center gap-3 px-4 py-3 border-b border-line2">
@@ -1471,6 +1548,7 @@ function App() {
       )}
 
       {invIn.length > 0 && <div className="fixed z-[75] top-4 right-4 space-y-2 w-72">{invIn.map(iv => <div key={iv.id} className="rounded-2xl bg-surf2 border border-line2 p-3 shadow-2xl shadow-black/60"><p className="text-sm"><span className="font-semibold">{iv.from.name} #{iv.from.tag}</span> te invita a <span className="text-acc3">{iv.room.name}</span></p><div className="flex gap-2 mt-2"><button onClick={() => respondInvite(iv, false)} className="flex-1 py-1.5 rounded-xl border border-line2 text-sm hover:bg-hov/5">Rechazar</button><button onClick={() => respondInvite(iv, true)} className="flex-1 py-1.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Unirme</button></div></div>)}</div>}
+      {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
   );
