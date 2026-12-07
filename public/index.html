@@ -77,6 +77,9 @@ const SUPABASE_ANON_KEY = "sb_publishable_YxAbyTbZVX5q_ArLOPrw4g_IUu0HN66"; // c
 const AUTH_PROVIDERS = [["google", "Google"], ["discord", "Discord"]];
 const sb = (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const REDIRECT = window.location.origin + window.location.pathname;
+// Enlace de sala (?sala=CODIGO): se guarda para unirse apenas haya sesión (el login recarga la página)
+try { const c = new URLSearchParams(location.search).get("sala"); if (c) { localStorage.setItem("tuki.join", c.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12)); history.replaceState(null, "", location.pathname); } } catch (e) {}
+const sigOf = (q, i, p) => q.map(x => x.id).join(",") + "|" + i + "|" + p;
 const NO_SB = "Falta conectar la base de datos. Revisa SUPABASE_URL y SUPABASE_ANON_KEY en el código.";
 const toAcct = (p, u) => ({ uid: p.id, email: u.email || "", name: p.name, id: p.tag, h: p.hue, photo: p.photo, nameAt: p.name_changed_at ? new Date(p.name_changed_at).getTime() : 0, hasPw: ((u.app_metadata || {}).providers || []).includes("email") });
 const authErr = (e) => {
@@ -236,36 +239,16 @@ function App() {
   const setSound = (fn) => setNf(n => ({ ...n, msg: typeof fn === "function" ? fn(n.msg) : fn }));
   const [panel, setPanel] = useState(true);
   const [share, setShare] = useState(false);
-  const [msgs, setMsgs] = useState([{ who: "Dani", text: "¡Pon la de Cumbia para dos!" }, { who: "Vale", text: "Ya la agregué 😄" }]);
+  const [msgs, setMsgs] = useState([]);
   const [draft, setDraft] = useState("");
   const [toast, setToast] = useState("");
-  const [friends, setFriends] = useState([{ name: "Dani", id: "4K2P", h: 20, on: true }, { name: "Vale", id: "9XQ1", h: 330, on: true }, { name: "Shoso", id: "7W7", h: 200, on: false }, { name: "Mati", id: "A3F8", h: 160, on: true }]);
+  const [friends, setFriends] = useState([]);
   const [addOpen, setAddOpen] = useState(false);
   const [fName, setFName] = useState("");
   const [fId, setFId] = useState("");
   const [fErr, setFErr] = useState("");
   const [dm, setDm] = useState(null);
-  const [dms, setDms] = useState({
-    "Dani#4K2P": [
-      { who: "Dani", text: "¿Entras a la sala hoy?", day: "Ayer", t: "21:14" },
-      { who: "Tú", text: "Sí, dame 10 minutos", day: "Ayer", t: "21:16" },
-      { who: "Dani", text: "Dale, te guardo la cola", day: "Ayer", t: "21:17" },
-      { who: "Dani", text: "Pon Cumbia para dos cuando entres", day: "Hoy", t: "18:02" },
-    ],
-    "Vale#9XQ1": [
-      { who: "Tú", text: "Vale, ¿me pasas la lista de ayer?", day: "Lunes", t: "20:40" },
-      { who: "Vale", text: "Claro, ya la guardé en la sala", day: "Lunes", t: "20:45" },
-      { who: "Tú", text: "Gracias, eres lo máximo", day: "Lunes", t: "20:46" },
-    ],
-    "Shoso#7W7": [
-      { who: "Shoso", text: "Mira esta canción, te va a encantar", day: "Ayer", t: "16:30" },
-      { who: "Tú", text: "Uf, la pongo ya", day: "Ayer", t: "16:32" },
-    ],
-    "Mati#A3F8": [
-      { who: "Tú", text: "¿Nos conectamos el viernes?", day: "Hoy", t: "12:10" },
-      { who: "Mati", text: "Viernes confirmado", day: "Hoy", t: "12:25" },
-    ],
-  });
+  const [dms, setDms] = useState({});
   const [dmDraft, setDmDraft] = useState("");
   const [delF, setDelF] = useState(null);
   const dmEnd = useRef(null);
@@ -365,7 +348,7 @@ function App() {
     else { setPlaying(false); setPos(0); }
   };
   endRef.current = onEnd;
-  const seekTo = (v) => { setPos(v); if (isYt && ytReady.current && ytRef.current) { try { ytRef.current.seekTo(v, true); } catch (e) {} } };
+  const seekTo = (v) => { setPos(v); if (isYt && ytReady.current && ytRef.current) { try { ytRef.current.seekTo(v, true); } catch (e) {} } pushRoom(v); };
 
   // Canciones del catálogo de ejemplo: progreso simulado
   useEffect(() => {
@@ -431,29 +414,17 @@ function App() {
   const fKey = (f) => `${f.name}#${f.id}`;
   const toggleInv = (k) => setRInv(l => l.includes(k) ? l.filter(x => x !== k) : (l.length >= 5 ? l : [...l, k]));
   const same = (a, b) => a.name === b.name && a.id === b.id;
-  const createRoom = (e) => {
+  const createRoom = async (e) => {
     e.preventDefault();
     const name = rName.trim();
     if (!name) { setRErr("Ponle un nombre a la sala"); return; }
-    const code = Array.from({ length: 6 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
-    const inv = friends.filter(f => rInv.includes(fKey(f)));
-    setRoom({ name, priv: rPriv, code, url: `tuki.app/sala/${code}`, members: [{ name: "Tú", h: 265, host: true }], invites: inv.map(f => ({ ...f, status: "pending" })), requests: [] });
-    inv.forEach((f, i) => setTimeout(() => {
-      const ok = i % 3 !== 2;
-      say(ok ? `${f.name} aceptó tu invitación` : `${f.name} rechazó tu invitación`);
-      setRoom(r => {
-        if (!r || r.code !== code) return r;
-        const c = r.invites.find(x => same(x, f));
-        if (!c || c.status !== "pending") return r;
-        const mark = (s) => r.invites.map(x => same(x, f) ? { ...x, status: s } : x);
-        if (r.members.some(m => same(m, f))) return { ...r, invites: mark("joined") };
-        if (ok && r.members.length < 6) return { ...r, members: [...r.members, { name: f.name, id: f.id, h: f.h }], invites: mark("joined") };
-        return { ...r, invites: mark("declined") };
-      });
-    }, 2500 + i * 2200));
+    const ids = friends.filter(f => rInv.includes(fKey(f))).map(f => f.uid);
+    const { data, error } = await sb.rpc("create_room", { p_name: name, p_priv: rPriv, p_invitees: ids });
+    if (error) { setRErr(error.message); return; }
+    roomRow.current = data; await refreshRoom(data); syncSig.current = sigOf(queue, idx, playing); pushRoom();
     setRName(""); setRInv([]); setRErr("");
   };
-  const copyUrl = () => { try { navigator.clipboard.writeText("https://" + room.url); } catch (e) {} say("Enlace copiado"); };
+  const copyUrl = () => { try { navigator.clipboard.writeText(room.url); } catch (e) {} say("Enlace copiado"); };
   const tryJoin = () => {
     if (room.members.length >= 6) { say("La sala está llena (6/6)"); return; }
     const c = friends.filter(f => !room.members.some(m => same(m, f)) && !room.requests.some(m => same(m, f)) && !room.invites.some(x => same(x, f) && x.status === "pending"));
@@ -467,7 +438,7 @@ function App() {
     setRoom(r => ({ ...r, requests: r.requests.filter(q => !same(q, p)), members: ok ? [...r.members, p] : r.members }));
     if (ok) { if (nf.join) ping(); if (nf.joinNote) say(`${p.name} se unió a la sala`); } else say(`Solicitud de ${p.name} rechazada`);
   };
-  const closeRoom = () => { setRoom(null); setModal(null); say("Sala cerrada"); };
+  const closeRoom = () => { if (sb && roomRow.current) sb.from("rooms").update({ closed: true }).eq("id", roomRow.current.id).then(() => {}); roomRow.current = null; setRoom(null); setModal(null); say("Sala cerrada"); };
   const lockMs = acct && acct.nameAt ? Math.max(0, acct.nameAt + 48 * 3600000 - Date.now()) : 0;
   const updAcct = async (patch) => {
     const prev = acct;
@@ -611,18 +582,24 @@ function App() {
   };
   const rmOffline = (id) => { setOffIds(l => l.filter(x => x !== id)); say("Descarga eliminada"); };
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
-  const addFriend = (e) => {
+  const addFriend = async (e) => {
     e.preventDefault();
     const n = fName.trim(), i = fId.trim().toUpperCase();
     if (!n || !i) { setFErr("Escribe un nombre de usuario y un ID"); return; }
-    if (friends.some(f => f.id === i && f.name.toLowerCase() === n.toLowerCase())) { setFErr("Ya tienes a este amigo"); return; }
-    setFriends(f => [...f, { name: n, id: i, h: Math.floor(Math.random() * 360), on: Math.random() > 0.4 }]);
-    closeAdd(); say(`${n} #${i} agregado`);
+    const { error } = await sb.rpc("add_friend", { p_name: n, p_tag: i });
+    if (error) { setFErr(error.message); return; }
+    await loadFriends(); closeAdd(); say(`${n} #${i} agregado`);
   };
-  const removeFriend = (f) => { setFriends(l => l.filter(x => fKey(x) !== fKey(f))); if (dm && fKey(dm) === fKey(f)) setDm(null); say(`${f.name} eliminado de tus amigos`); };
-  const sendDm = (e) => {
-    e.preventDefault(); if (!dmDraft.trim() || !dm) return;
-    const k = fKey(dm); setDms(d => ({ ...d, [k]: [...(d[k] || []), { who: "Tú", text: dmDraft, day: "Hoy", t: new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" }) }] })); setDmDraft("");
+  const removeFriend = async (f) => {
+    const { error } = await sb.rpc("remove_friend", { p_friend: f.uid });
+    if (error) { say("No se pudo eliminar"); return; }
+    setFriends(l => l.filter(x => x.uid !== f.uid)); if (dm && dm.uid === f.uid) setDm(null); say(`${f.name} eliminado de tus amigos`);
+  };
+  const sendDm = async (e) => {
+    e.preventDefault(); const t = dmDraft.trim(); if (!t || !dm) return; setDmDraft("");
+    const { data, error } = await sb.from("dm_messages").insert({ sender_id: uid, receiver_id: dm.uid, text: t }).select().single();
+    if (error) { say("No se pudo enviar"); return; }
+    setDms(d => ({ ...d, [dm.uid]: [...(d[dm.uid] || []), data] }));
   };
 
   const add = (s) => {
@@ -653,7 +630,96 @@ function App() {
   };
   const next = () => { if (!queue.length) return; const j = idx < queue.length - 1 ? idx + 1 : (loop ? 0 : -1); if (j < 0) { say("Es la última de la lista"); return; } if (nf.song) say(`Ahora suena: ${queue[j].t}`); setIdx(j); setPos(0); };
   const prev = () => { if (!queue.length) return; if (pos > 3) { seekTo(0); return; } setIdx(idx > 0 ? idx - 1 : (loop ? queue.length - 1 : 0)); setPos(0); };
-  const sendMsg = (e) => { e.preventDefault(); if (!draft.trim()) return; setMsgs(m => [...m, { who: "Tú", text: draft }]); setDraft(""); if (sound) say("🔔 Mensaje enviado"); };
+  const sendMsg = async (e) => {
+    e.preventDefault(); const t = draft.trim(); if (!t) return; setDraft("");
+    if (sb && roomRow.current) { const { error } = await sb.from("room_messages").insert({ room_id: roomRow.current.id, user_id: uid, text: t }); if (error) { say("No se pudo enviar"); return; } }
+    setMsgs(m => [...m, { who: "Tú", text: t }]);
+  };
+
+  // ===== SOCIAL (Supabase): amigos, chat privado, salas e invitaciones =====
+  const uid = acct && acct.uid;
+  const roomRow = useRef(null);
+  const [invIn, setInvIn] = useState([]);
+  const fmtT = (x) => new Date(x).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  const fmtD = (x) => new Date(x).toLocaleDateString("es", { day: "numeric", month: "short" });
+  const dmList = (f) => (dms[f.uid] || []).map(m => ({ who: m.sender_id === uid ? "Tú" : f.name, text: m.text, day: fmtD(m.created_at), t: fmtT(m.created_at) }));
+  const loadFriends = async () => {
+    const { data } = await sb.from("friendships").select("friend:profiles!friendships_friend_id_fkey(id,name,tag,hue,photo)").eq("user_id", uid);
+    setFriends((data || []).filter(r => r.friend).map(r => ({ uid: r.friend.id, name: r.friend.name, id: r.friend.tag, h: r.friend.hue, photo: r.friend.photo, on: false })));
+  };
+  const loadInvites = async () => {
+    const { data } = await sb.from("room_invites").select("id,room:rooms(id,name),from:profiles!room_invites_from_id_fkey(name,tag)").eq("to_id", uid).eq("status", "pending");
+    setInvIn((data || []).filter(x => x.room && x.from));
+  };
+  const refreshRoom = async (r) => {
+    const P = "id,name,tag,hue,photo";
+    const [m, i, ms] = await Promise.all([
+      sb.from("room_members").select(`user_id,p:profiles(${P})`).eq("room_id", r.id),
+      sb.from("room_invites").select(`status,p:profiles!room_invites_to_id_fkey(${P})`).eq("room_id", r.id),
+      sb.from("room_messages").select("text,created_at,p:profiles(name)").eq("room_id", r.id).order("created_at").limit(200)]);
+    setRoom({ id: r.id, name: r.name, priv: r.is_private, code: r.code, url: `${location.origin}${location.pathname}?sala=${r.code}`, requests: [],
+      members: (m.data || []).map(x => ({ uid: x.p.id, name: x.user_id === uid ? "Tú" : x.p.name, id: x.p.tag, h: x.p.hue, host: x.user_id === r.host_id })),
+      invites: (i.data || []).map(x => ({ uid: x.p.id, name: x.p.name, id: x.p.tag, h: x.p.hue, status: x.status === "accepted" ? "joined" : x.status })) });
+    setMsgs((ms.data || []).map(x => ({ who: x.p ? x.p.name : "?", text: x.text })));
+  };
+  const respondInvite = async (iv, ok) => {
+    const { data, error } = await sb.rpc("respond_invite", { p_invite: iv.id, p_accept: ok });
+    setInvIn(l => l.filter(x => x.id !== iv.id));
+    if (error) { say(error.message); return; }
+    if (ok) { const r = await sb.from("rooms").select("*").eq("id", data).single(); if (r.data) { await enterRoom(r.data); say("Te uniste a la sala"); } }
+  };
+  const syncSig = useRef(""), applyRef = useRef(null);
+  const pushRoom = (p) => {
+    if (!sb || !roomRow.current || !uid) return;
+    sb.from("room_state").upsert({ room_id: roomRow.current.id, queue, idx, playing, pos: p == null ? pos : p, sent_at: Date.now(), updated_by: uid }).then(r => { if (r.error) say("No se pudo sincronizar"); });
+  };
+  // Aplica el estado que llegó de otro miembro (cola, canción, play/pausa y posición)
+  applyRef.current = (st) => {
+    const q = st.queue || []; q.forEach(regSong);
+    const pl = !!st.playing, ix = Math.min(st.idx || 0, Math.max(q.length - 1, 0));
+    syncSig.current = sigOf(q, ix, pl);
+    const p = Math.max(0, Math.floor(Number(st.pos) + (pl ? (Date.now() - Number(st.sent_at)) / 1000 : 0)));
+    setQueue(q); setIdx(ix); setPlaying(pl); setPos(p);
+    if (q.length) setMode("playing");
+    setTimeout(() => { try { if (q[ix] && q[ix].yt && ytReady.current && ytRef.current) ytRef.current.seekTo(p, true); } catch (e) {} }, 1500);
+  };
+  const enterRoom = async (r) => {
+    roomRow.current = r; await refreshRoom(r); setModal("sala");
+    const { data } = await sb.from("room_state").select("*").eq("room_id", r.id).maybeSingle();
+    if (data) applyRef.current(data);
+  };
+  const joinByCode = async (code) => {
+    const { data, error } = await sb.rpc("join_room", { p_code: code });
+    if (error) { say(error.message); return; }
+    await enterRoom(data); say(`Entraste a “${data.name}”`);
+  };
+  // Cualquier cambio local en la cola, canción o play/pausa se envía a la sala
+  useEffect(() => {
+    if (!roomRow.current) return;
+    const g = sigOf(queue, idx, playing);
+    if (g === syncSig.current) return;
+    syncSig.current = g; pushRoom();
+  }, [queue, idx, playing]);
+  useEffect(() => {
+    if (!sb || !uid) return;
+    loadFriends(); loadInvites();
+    const jc = localStorage.getItem("tuki.join");
+    if (jc) { localStorage.removeItem("tuki.join"); joinByCode(jc); }
+    sb.from("dm_messages").select("*").or(`sender_id.eq.${uid},receiver_id.eq.${uid}`).order("created_at").limit(500).then(({ data }) => {
+      const d = {}; (data || []).forEach(m => { const o = m.sender_id === uid ? m.receiver_id : m.sender_id; (d[o] = d[o] || []).push(m); }); setDms(d);
+    });
+    const rr = () => { if (roomRow.current) refreshRoom(roomRow.current); };
+    const ch = sb.channel("tuki-" + uid)
+      .on("postgres_changes", { event: "*", schema: "public", table: "friendships", filter: `user_id=eq.${uid}` }, loadFriends)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages", filter: `receiver_id=eq.${uid}` }, ({ new: m }) => { setDms(d => ({ ...d, [m.sender_id]: [...(d[m.sender_id] || []), m] })); ping(); })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, () => { loadInvites(); ping(); say("Te invitaron a una sala"); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_invites" }, rr)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_members" }, rr)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, ({ new: m }) => { if (m.user_id !== uid) rr(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_state" }, ({ new: st }) => { if (st && st.room_id && roomRow.current && st.room_id === roomRow.current.id && st.updated_by !== uid) applyRef.current(st); })
+      .subscribe();
+    return () => { sb.removeChannel(ch); };
+  }, [uid]);
 
   const playingMode = mode === "playing";
   const showPanel = playingMode && panel;
@@ -1271,7 +1337,7 @@ function App() {
 
             <div className="text-sm text-tx3 mb-1">Enlace para compartir</div>
             <div className="flex items-center gap-2 mb-5">
-              <div className="flex-1 min-w-0 truncate bg-ink border border-line rounded-xl px-4 py-2.5 text-sm">https://{room.url}</div>
+              <div className="flex-1 min-w-0 truncate bg-ink border border-line rounded-xl px-4 py-2.5 text-sm">{room.url}</div>
               <button onClick={copyUrl} className="px-4 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Copiar</button>
             </div>
 
@@ -1379,8 +1445,8 @@ function App() {
               <button onClick={() => setDm(null)} className={`${btn} w-8 h-8`} aria-label="Cerrar chat privado"><Ic d={P.x} s={18} /></button>
             </div>
             <div ref={dmEnd} className="h-64 overflow-y-auto px-4 py-3 space-y-2 text-sm">
-              {(dms[fKey(dm)] || []).map((m, i, arr) => <React.Fragment key={i}>{(i === 0 || m.day !== arr[i - 1].day) && m.day && <div className="text-center text-xs text-mut2 py-1">{m.day}</div>}<div><span className={`font-semibold ${m.who === "Tú" ? "text-acc3" : "text-nick"}`}>{m.who}</span> <span className="text-tx2">{m.text}</span> {m.t && <span className="text-xs text-mut2 ml-1">{m.t}</span>}</div></React.Fragment>)}
-              {!(dms[fKey(dm)] || []).length && <div className="text-mut text-center pt-16">Aquí empieza tu chat con {dm.name}.</div>}
+              {dmList(dm).map((m, i, arr) => <React.Fragment key={i}>{(i === 0 || m.day !== arr[i - 1].day) && m.day && <div className="text-center text-xs text-mut2 py-1">{m.day}</div>}<div><span className={`font-semibold ${m.who === "Tú" ? "text-acc3" : "text-nick"}`}>{m.who}</span> <span className="text-tx2">{m.text}</span> {m.t && <span className="text-xs text-mut2 ml-1">{m.t}</span>}</div></React.Fragment>)}
+              {!dmList(dm).length && <div className="text-mut text-center pt-16">Aquí empieza tu chat con {dm.name}.</div>}
             </div>
             <form onSubmit={sendDm} className="flex items-center gap-2 p-2 border-t border-line2">
               <input autoFocus value={dmDraft} onChange={e => setDmDraft(e.target.value)} placeholder={`Escríbele a ${dm.name}`} className="flex-1 bg-ink rounded-full px-4 py-2 text-sm outline-none placeholder:text-mut2" />
@@ -1404,6 +1470,7 @@ function App() {
         </div>
       )}
 
+      {invIn.length > 0 && <div className="fixed z-[75] top-4 right-4 space-y-2 w-72">{invIn.map(iv => <div key={iv.id} className="rounded-2xl bg-surf2 border border-line2 p-3 shadow-2xl shadow-black/60"><p className="text-sm"><span className="font-semibold">{iv.from.name} #{iv.from.tag}</span> te invita a <span className="text-acc3">{iv.room.name}</span></p><div className="flex gap-2 mt-2"><button onClick={() => respondInvite(iv, false)} className="flex-1 py-1.5 rounded-xl border border-line2 text-sm hover:bg-hov/5">Rechazar</button><button onClick={() => respondInvite(iv, true)} className="flex-1 py-1.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Unirme</button></div></div>)}</div>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
   );
