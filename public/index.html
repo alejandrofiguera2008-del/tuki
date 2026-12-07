@@ -75,7 +75,7 @@ const SUPABASE_URL = "https://vbypnbdemekhpufmwzbe.supabase.co";      // ej: "ht
 const SUPABASE_ANON_KEY = "sb_publishable_YxAbyTbZVX5q_ArLOPrw4g_IUu0HN66"; // clave "publishable" (nunca pongas la secret ni la service_role)
 // Redes para entrar. Deja solo las que activaste en Supabase → Authentication → Providers.
 const AUTH_PROVIDERS = [["google", "Google"], ["discord", "Discord"]];
-const sb = (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const sb = (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const REDIRECT = window.location.origin + window.location.pathname;
 const NO_SB = "Falta conectar la base de datos. Revisa SUPABASE_URL y SUPABASE_ANON_KEY en el código.";
 const toAcct = (p, u) => ({ uid: p.id, email: u.email || "", name: p.name, id: p.tag, h: p.hue, photo: p.photo, nameAt: p.name_changed_at ? new Date(p.name_changed_at).getTime() : 0, hasPw: ((u.app_metadata || {}).providers || []).includes("email") });
@@ -304,20 +304,28 @@ function App() {
   const setN = (k) => (v) => setNf(n => ({ ...n, [k]: v }));
   useEffect(() => { try { localStorage.setItem("tuki.nf", JSON.stringify(nf)); localStorage.setItem("tuki.pref", JSON.stringify(pref)); } catch (e) {} }, [nf, pref]);
   const setF = (k, v) => { setAf(f => ({ ...f, [k]: v })); setAErr(""); };
-  const loadProfile = async (user) => {
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const loadProfile = async (user, tries = 0) => {
+    await sb.auth.getSession(); // espera a que el cliente termine de iniciar y tenga su token
     const { data, error } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
     if (data) { setAcct(toAcct(data, user)); return; }
-    if (error) { setAcct(null); return; }
-    // Respaldo: si el perfil no existe (cuenta anterior al SQL), se crea aquí.
-    const md = user.user_metadata || {};
-    const name = String(md.username || md.full_name || md.name || (user.email || "").split("@")[0] || "Usuario").trim().slice(0, 16) || "Usuario";
-    for (let i = 0; i < 5; i++) {
-      const row = { id: user.id, name, tag: Math.random().toString(36).slice(2, 6).toUpperCase(), hue: Math.floor(Math.random() * 360), photo: md.avatar_url || null };
-      const r = await sb.from("profiles").insert(row).select().single();
-      if (r.data) { setAcct(toAcct(r.data, user)); return; }
-      if (!r.error || r.error.code !== "23505") break;
+    // Fallo de red o respuesta vacía: se reintenta antes de rendirse. Nunca se cierra la sesión por esto.
+    if (error && tries < 3) { await wait(500 * (tries + 1)); return loadProfile(user, tries + 1); }
+    if (!error && tries < 1) { await wait(500); return loadProfile(user, tries + 1); }
+    if (!error) {
+      // Respaldo: si el perfil de verdad no existe (cuenta anterior al SQL), se crea aquí.
+      const md = user.user_metadata || {};
+      const name = String(md.username || md.full_name || md.name || (user.email || "").split("@")[0] || "Usuario").trim().slice(0, 16) || "Usuario";
+      for (let i = 0; i < 5; i++) {
+        const row = { id: user.id, name, tag: Math.random().toString(36).slice(2, 6).toUpperCase(), hue: Math.floor(Math.random() * 360), photo: md.avatar_url || null };
+        const r = await sb.from("profiles").insert(row).select().single();
+        if (r.data) { setAcct(toAcct(r.data, user)); return; }
+        if (!r.error || r.error.code !== "23505") break;
+      }
     }
-    setAcct(null);
+    // Último recurso: la sesión es válida aunque el perfil no cargue, así que se mantiene al usuario dentro.
+    setAcct(prev => prev || toAcct({ id: user.id, name: "Usuario", tag: "----", hue: 265, photo: null, name_changed_at: null }, user));
+    say("No se pudo cargar tu perfil. Recarga la página");
   };
   useEffect(() => {
     if (!sb) return;
