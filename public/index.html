@@ -7,25 +7,69 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎧</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>tailwind.config={theme:{extend:{colors:Object.fromEntries("ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg".split(" ").map(n=>[n,`rgb(var(--${n}) / <alpha-value>)`]))}}}</script>
 <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
 <style>
+  :root{--ink:18 16 26;--surf:29 26 43;--panel:23 20 36;--surf2:38 34 56;--line:44 40 64;--line2:58 53 86;--acc:157 140 255;--acc2:176 162 255;--acc3:195 184 255;--onacc:21 18 31;--tx:239 234 247;--tx2:217 211 234;--tx3:180 172 208;--mut:154 147 179;--mut2:125 118 150;--hi:255 255 255;--hov:255 255 255;--neg:255 138 168;--nick:255 156 196;--ok:123 224 168;--negb:255 107 142;--onneg:42 15 24;--glow:37 31 61}
   :root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
   html,body,#root{height:100%}
-  body{margin:0;background:#12101a;font-family:'Bricolage Grotesque',system-ui,sans-serif;color:#efeaf7}
+  body{margin:0;background:rgb(var(--ink));font-family:'Bricolage Grotesque',system-ui,sans-serif;color:rgb(var(--tx))}
   button{cursor:pointer}
-  button:focus-visible,input:focus-visible{outline:2px solid #9d8cff;outline-offset:2px}
+  .slim{-webkit-appearance:none;appearance:none;height:4px;border-radius:2px;background:linear-gradient(to right,rgb(var(--acc)) var(--p,0%),rgb(var(--line2)) var(--p,0%));cursor:pointer}
+  .slim::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:rgb(var(--hi))}
+  .slim::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;background:rgb(var(--hi))}
+  .slim::-moz-range-track{background:transparent}
+  button:focus-visible,input:focus-visible{outline:2px solid rgb(var(--acc));outline-offset:2px}
   .spin{animation:spin 24s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
   @media (prefers-reduced-motion:reduce){.spin{animation:none}*{transition:none!important}}
-  ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:#2c2840;border-radius:3px}
+  ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgb(var(--line));border-radius:3px}
 </style>
 </head>
 <body>
 <div id="root"></div>
 <script type="text/babel">
-const { useState, useEffect, useRef } = React;
+const { useState, useEffect, useLayoutEffect, useRef } = React;
+const APP_VERSION = "0.1.0";
+const SUPPORT_MAIL = "tuki.soporte@gmail.com";
+let ICON_SCALE = 1;
+const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
+const THEMES = [
+  { id: "morado", n: "Morado noche", c: "12101a 1d1a2b 171424 262238 2c2840 3a3556 9d8cff b0a2ff c3b8ff 15121f efeaf7 d9d3ea b4acd0 9a93b3 7d7696 ffffff ffffff ff8aa8 ff9cc4 7be0a8 ff6b8e 2a0f18 251f3d" },
+  { id: "oscuro", n: "Oscuro", c: "0e0e10 1a1a1d 151517 242428 2a2a2f 3a3a41 e4e4e7 f4f4f5 d4d4d8 111113 f4f4f5 d4d4d8 a1a1aa 8e8e96 6b6b73 ffffff ffffff ff8aa8 ff9cc4 7be0a8 ff6b8e 2a0f18 1f1f23" },
+  { id: "claro", n: "Claro", light: true, c: "f6f5fb ffffff fbfaff eceaf6 e0ddee cdc9e0 6d5ae6 5b48d4 5b48d4 ffffff 1c1830 2c2744 4a4566 6b6788 8a86a6 1c1830 1c1830 d6336c c2255c 1a9e5c e0446f ffffff e6e1ff" },
+  { id: "celeste", n: "Celeste", c: "0b141c 12212e 0f1b26 1a2f40 1f3a4d 2c5068 5ccfff 8adfff a6e6ff 06222f e8f6ff cfe8f5 a8c8da 8ab0c5 6a8da3 ffffff ffffff ff8aa8 ffa0c5 7be0a8 ff6b8e 2a0f18 12384f" },
+  { id: "bosque", n: "Bosque", c: "0c140f 142219 101a14 1d3225 24402f 33583f 6fe3a1 93ecb9 b0f1c9 08210f e9f7ee cfe6d8 a8c9b5 8bb09a 6a8f78 ffffff ffffff ff8aa8 ff9cc4 7be0a8 ff6b8e 2a0f18 163a26" },
+  { id: "atardecer", n: "Atardecer", c: "1a110f 2a1b17 211512 3a2620 46302a 63443a ff9a62 ffb184 ffc6a3 2a1208 fbeee8 efd7cc cbaa9a b39183 8f6f62 ffffff ffffff ff8aa8 ff9cc4 7be0a8 ff6b8e 2a0f18 4a2418" },
+  { id: "rosa", n: "Rosa", c: "170f16 261824 1f131d 36203a 442a45 5f3c60 ff7eb6 ff9bc7 ffb7d6 2a0b1a fdeef6 f0d5e4 cfa9be b58aa2 916a80 ffffff ffffff ff8aa8 ffb0d0 7be0a8 ff6b8e 2a0f18 48183f" },
+];
+const DEF_NF = { msg: true, join: true, trayJoin: true, trayMsg: true, joinNote: false, song: false };
+const maskMail = (m) => m.replace(/^(.{2}).*(@.*)$/, "$1***$2");
+const fmtLock = (ms) => { const m = Math.ceil(ms / 60000); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const Av = ({ u, cls }) => u.photo ? <img src={u.photo} alt="" className={`${cls} rounded-full object-cover shrink-0`} /> : <span className={`${cls} rounded-full block shrink-0`} style={art(u.h || 265)} />;
+const ping = () => {
+  try {
+    const A = window.AudioContext || window.webkitAudioContext, c = new A(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
+    o.type = "sine"; o.frequency.setValueAtTime(880, t); o.frequency.exponentialRampToValueAtTime(1320, t + 0.08);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.15, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    o.connect(g); g.connect(c.destination); o.start(); o.stop(t + 0.32); setTimeout(() => c.close(), 500);
+  } catch (e) {}
+};
+const Sw = ({ on, set, label, hint, extra }) => (
+  <div className="flex items-start gap-3 py-3">
+    <div className="flex-1 min-w-0"><div className="text-sm">{label}</div>{hint && <div className="text-xs text-mut mt-0.5">{hint}</div>}</div>
+    {extra}
+    <button role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={`shrink-0 w-10 h-6 rounded-full p-0.5 transition-colors ${on ? "bg-acc" : "bg-line2"}`}><span className={`block w-5 h-5 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} /></button>
+  </div>
+);
+const inp = "w-full bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2";
+const lab = "block text-sm text-tx3 mb-1";
+const DEMO_USER = { email: "pana@gmail.com", name: "Pana", id: "TUKI", pass: "tuki1234", h: 265 };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+const chip = (on) => `flex-1 py-2.5 rounded-xl border text-sm transition-colors ${on ? "bg-acc text-onacc border-transparent font-semibold" : "border-line bg-ink text-tx2 hover:bg-surf2"}`;
 
 const P = {
   menu:"M4 6h16M4 12h16M4 18h16", search:"M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
@@ -40,13 +84,15 @@ const P = {
   sliders:"M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
   user:"M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   panel:"M3 5h18v14H3zM15 5v14", x:"M18 6L6 18M6 6l12 12", share:"M4 12v8h16v-8M16 6l-4-4-4 4M12 2v14",
-  send:"M22 2L11 13M22 2l-7 20-4-9-9-4z", note:"M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
+  send:"M22 2L11 13M22 2l-7 20-4-9-9-4z", note:"M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  chev:"M6 9l6 6 6-6", home:"M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10", list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", play:"M7 4l13 8-13 8z"
 };
 const Ic = ({ d, s = 20, fill = false, className = "" }) => (
-  <svg width={s} height={s} viewBox="0 0 24 24" fill={fill ? "currentColor" : "none"} stroke="currentColor"
+  <svg width={s * ICON_SCALE} height={s * ICON_SCALE} viewBox="0 0 24 24" fill={fill ? "currentColor" : "none"} stroke="currentColor"
        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true"><path d={d} /></svg>
 );
 
+const STATUS = [{ id: "on", n: "En línea", c: "bg-ok" }, { id: "away", n: "Ausente", c: "bg-amber-400" }, { id: "dnd", n: "No molestar", c: "bg-negb" }, { id: "off", n: "Desconectado", c: "bg-mut2" }];
 const CATALOG = [
   { id: 1, t: "Noche en la terraza", a: "Lía Montero", d: "3:42", h: 265 },
   { id: 2, t: "Sol de media tarde", a: "Los Panas del Sur", d: "4:05", h: 20 },
@@ -67,20 +113,20 @@ function SearchBox({ onAdd, big, queueIds }) {
   const res = q.trim() ? CATALOG.filter(c => (c.t + c.a).toLowerCase().includes(q.toLowerCase())) : (focus ? CATALOG.slice(0, 4) : []);
   return (
     <div className="relative w-full">
-      <div className={`flex items-center gap-3 rounded-2xl bg-[#1d1a2b] border border-[#2c2840] focus-within:border-[#9d8cff] transition-colors ${big ? "px-5 py-4" : "px-4 py-3"}`}>
-        <Ic d={P.search} className="text-[#9a93b3] shrink-0" />
+      <div className={`flex items-center gap-3 rounded-2xl bg-surf border border-line focus-within:border-acc transition-colors ${big ? "px-5 py-4" : "px-4 py-3"}`}>
+        <Ic d={P.search} className="text-mut shrink-0" />
         <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}
-          placeholder="Busca una canción, artista o álbum" className="w-full bg-transparent outline-none placeholder:text-[#7d7696] text-[15px]" />
+          placeholder="Busca una canción, artista o álbum" className="w-full bg-transparent outline-none placeholder:text-mut2 text-[15px]" />
       </div>
       {res.length > 0 && (
-        <ul className="absolute z-30 mt-2 w-full rounded-2xl bg-[#1d1a2b] border border-[#2c2840] shadow-2xl shadow-black/50 overflow-hidden">
+        <ul className="absolute z-30 mt-2 w-full rounded-2xl bg-surf border border-line shadow-2xl shadow-black/50 overflow-hidden">
           {res.map(r => (
             <li key={r.id}>
               <button onMouseDown={e => e.preventDefault()} onClick={() => { onAdd(r); setQ(""); }}
-                className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-[#262238] text-left">
+                className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-surf2 text-left">
                 <span className="w-9 h-9 rounded-lg shrink-0" style={art(r.h)} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm">{r.t}</span><span className="block truncate text-xs text-[#9a93b3]">{r.a}</span></span>
-                <span className="text-xs text-[#9a93b3]">{queueIds.includes(r.id) ? "En la cola" : "Añadir"}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm">{r.t}</span><span className="block truncate text-xs text-mut">{r.a}</span></span>
+                <span className="text-xs text-mut">{queueIds.includes(r.id) ? "En la cola" : "Añadir"}</span>
               </button>
             </li>
           ))}
@@ -92,7 +138,15 @@ function SearchBox({ onAdd, big, queueIds }) {
 
 function App() {
   const [mode, setMode] = useState("start"); // start | playing
+  const [hq, setHq] = useState(""); const [hArt, setHArt] = useState(null);
+  const [plOpen, setPlOpen] = useState(false); const [meOpen, setMeOpen] = useState(false);
+  const [me, setMe] = useState(() => ({ status: "on", think: "", musicMode: "auto", music: "", ...ls("tuki.me", {}) }));
+  const setMeF = (k, v) => setMe(m => ({ ...m, [k]: v }));
+  useEffect(() => { try { localStorage.setItem("tuki.me", JSON.stringify(me)); } catch (e) {} }, [me]);
+  useEffect(() => { const h = e => { if (e.key === "Escape") setMeOpen(false); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
   const [queue, setQueue] = useState([]);
+  const [idx, setIdx] = useState(0);
+  const [plView, setPlView] = useState(null);
   const [playing, setPlaying] = useState(true);
   const [loop, setLoop] = useState(false);
   const [vol, setVol] = useState(70);
@@ -100,7 +154,9 @@ function App() {
   const [menu, setMenu] = useState(false);
   const [modal, setModal] = useState(null);
   const [chat, setChat] = useState(false);
-  const [sound, setSound] = useState(true);
+  const [nf, setNf] = useState(() => ({ ...DEF_NF, ...ls("tuki.nf", {}) }));
+  const sound = nf.msg;
+  const setSound = (fn) => setNf(n => ({ ...n, msg: typeof fn === "function" ? fn(n.msg) : fn }));
   const [panel, setPanel] = useState(true);
   const [share, setShare] = useState(false);
   const [msgs, setMsgs] = useState([{ who: "Dani", text: "¡Pon la de Cumbia para dos!" }, { who: "Vale", text: "Ya la agregué 😄" }]);
@@ -141,15 +197,57 @@ function App() {
   const [rPriv, setRPriv] = useState(true);
   const [rInv, setRInv] = useState([]);
   const [rErr, setRErr] = useState("");
+  const [tab, setTab] = useState("ap");
+  const [fs, setFs] = useState(() => ls("tuki.fs", 16));
+  const [isz, setIsz] = useState(() => ls("tuki.isz", "m"));
+  const [theme, setTheme] = useState(() => ls("tuki.theme", "morado"));
+  const [offIds, setOffIds] = useState(() => ls("tuki.off", [5, 6]));
+  const [delOff, setDelOff] = useState(null);
+  const [playlists, setPlaylists] = useState(() => ls("tuki.pl", [
+    { id: 1, name: "Para la terraza", h: 265, ids: [1, 5, 8] },
+    { id: 2, name: "Cumbias con los panas", h: 330, ids: [3, 2, 6] },
+    { id: 3, name: "Carretera", h: 200, ids: [4, 7, 1, 8] },
+  ]));
+  useEffect(() => { try { localStorage.setItem("tuki.pl", JSON.stringify(playlists)); } catch (e) {} }, [playlists]);
+  const [users, setUsers] = useState([DEMO_USER]);
+  const [acct, setAcct] = useState(DEMO_USER);
+  const [aView, setAView] = useState("login");
+  const [af, setAf] = useState({ ident: "", email: "", name: "", id: "", pass: "", pass2: "" });
+  const [aErr, setAErr] = useState("");
+  const [aSent, setASent] = useState(false);
+  const [showPw, setShowPw] = useState(false);
+  const [pref, setPref] = useState(() => ({ auto: false, close: "tray", ...ls("tuki.pref", {}) }));
+  const [pv, setPv] = useState(null);
+  const [pf, setPf] = useState({ url: "", name: "", code: "", cp: "", np: "", np2: "" });
+  const [pErr, setPErr] = useState({});
+  const [codeSent, setCodeSent] = useState(null);
+  const setP = (k, v) => { setPf(f => ({ ...f, [k]: v })); setPErr({}); };
+  const setN = (k) => (v) => setNf(n => ({ ...n, [k]: v }));
+  useEffect(() => { try { localStorage.setItem("tuki.nf", JSON.stringify(nf)); localStorage.setItem("tuki.pref", JSON.stringify(pref)); } catch (e) {} }, [nf, pref]);
+  const setF = (k, v) => { setAf(f => ({ ...f, [k]: v })); setAErr(""); };
+  ICON_SCALE = { s: 0.82, m: 1, l: 1.2 }[isz] || 1;
+  useLayoutEffect(() => { document.documentElement.style.fontSize = fs + "px"; }, [fs]);
+  useLayoutEffect(() => {
+    const t = THEMES.find(x => x.id === theme) || THEMES[0], v = t.c.split(" "), r = document.documentElement;
+    KEYS.forEach((k, i) => r.style.setProperty("--" + k, `${parseInt(v[i].slice(0, 2), 16)} ${parseInt(v[i].slice(2, 4), 16)} ${parseInt(v[i].slice(4, 6), 16)}`));
+    r.style.colorScheme = t.light ? "light" : "dark";
+  }, [theme]);
+  useEffect(() => { try { localStorage.setItem("tuki.fs", JSON.stringify(fs)); localStorage.setItem("tuki.isz", JSON.stringify(isz)); localStorage.setItem("tuki.theme", JSON.stringify(theme)); localStorage.setItem("tuki.off", JSON.stringify(offIds)); } catch (e) {} }, [fs, isz, theme, offIds]);
 
-  const cur = queue[0];
+  const cur = queue[idx];
   const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
 
   useEffect(() => {
-    if (mode !== "playing" || !playing || !cur) return;
-    const i = setInterval(() => setPos(p => { const end = secs(cur.d); if (p + 1 >= end) { return 0; } return p + 1; }), 1000);
+    if (!playing || !cur) return;
+    const i = setInterval(() => setPos(p => p + 1), 1000);
     return () => clearInterval(i);
-  }, [mode, playing, cur && cur.id]);
+  }, [playing, cur && cur.id]);
+  useEffect(() => {
+    if (!cur || pos < secs(cur.d)) return;
+    if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); }
+    else if (loop) { setIdx(0); setPos(0); }
+    else { setPlaying(false); setPos(0); }
+  }, [pos]);
 
   useEffect(() => { if (mode === "playing" && queue.length === 0) setMode("start"); }, [mode, queue.length]);
 
@@ -187,14 +285,104 @@ function App() {
     if (!c.length) { say("No quedan más amigos para probar"); return; }
     const f = c[0], p = { name: f.name, id: f.id, h: f.h };
     if (room.priv) { setRoom(r => ({ ...r, requests: [...r.requests, p] })); say(`${f.name} solicita unirse`); }
-    else { setRoom(r => ({ ...r, members: [...r.members, p] })); say(`${f.name} se unió a la sala`); }
+    else { setRoom(r => ({ ...r, members: [...r.members, p] })); if (nf.join) ping(); if (nf.joinNote) say(`${f.name} se unió a la sala`); }
   };
   const resolveReq = (p, ok) => {
     if (ok && room.members.length >= 6) { say("La sala está llena (6/6)"); return; }
     setRoom(r => ({ ...r, requests: r.requests.filter(q => !same(q, p)), members: ok ? [...r.members, p] : r.members }));
-    say(ok ? `${p.name} se unió a la sala` : `Solicitud de ${p.name} rechazada`);
+    if (ok) { if (nf.join) ping(); if (nf.joinNote) say(`${p.name} se unió a la sala`); } else say(`Solicitud de ${p.name} rechazada`);
   };
   const closeRoom = () => { setRoom(null); setModal(null); say("Sala cerrada"); };
+  const lockMs = acct && acct.nameAt ? Math.max(0, acct.nameAt + 48 * 3600000 - Date.now()) : 0;
+  const updAcct = (patch) => { const n = { ...acct, ...patch }; setAcct(n); setUsers(l => l.map(u => (u.email === acct.email ? n : u))); };
+  const onFile = (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    if (!f.type.startsWith("image/")) { setPErr({ photo: "Elige un archivo de imagen" }); return; }
+    const r = new FileReader();
+    r.onload = () => {
+      const im = new Image();
+      im.onload = () => {
+        const c = document.createElement("canvas"); c.width = c.height = 256;
+        const m = Math.min(im.width, im.height);
+        c.getContext("2d").drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, 256, 256);
+        updAcct({ photo: c.toDataURL("image/jpeg", 0.85) }); setPErr({}); say("Foto actualizada");
+      };
+      im.onerror = () => setPErr({ photo: "No se pudo leer esa imagen" });
+      im.src = r.result;
+    };
+    r.readAsDataURL(f);
+  };
+  const applyUrl = (e) => {
+    e.preventDefault();
+    const u = pf.url.trim();
+    if (!/^https?:\/\/\S+$/i.test(u)) { setPErr({ photo: "Pega un enlace que empiece con http:// o https://" }); return; }
+    const im = new Image();
+    im.onload = () => { updAcct({ photo: u }); setPf(f => ({ ...f, url: "" })); setPErr({}); say("Foto actualizada"); };
+    im.onerror = () => setPErr({ photo: "No se pudo cargar esa imagen. Revisa el enlace." });
+    im.src = u;
+  };
+  const sendCode = (e) => {
+    e.preventDefault();
+    const n = pf.name.trim();
+    if (lockMs > 0) return;
+    if (!n) { setPErr({ name: "Escribe el nuevo nombre de usuario" }); return; }
+    if (n === acct.name) { setPErr({ name: "Ese ya es tu nombre de usuario" }); return; }
+    if (users.some(u => u.email !== acct.email && u.name.toLowerCase() === n.toLowerCase())) { setPErr({ name: "Ese nombre de usuario ya está en uso" }); return; }
+    setCodeSent(String(100000 + Math.floor(Math.random() * 900000))); say(`Enviamos un código a ${maskMail(acct.email)}`);
+  };
+  const confirmName = (e) => {
+    e.preventDefault();
+    if (pf.code.trim() !== codeSent) { setPErr({ name: "El código no es correcto" }); return; }
+    updAcct({ name: pf.name.trim(), nameAt: Date.now() }); setCodeSent(null); setPf(f => ({ ...f, name: "", code: "" })); say("Nombre de usuario actualizado");
+  };
+  const doPass = (e) => {
+    e.preventDefault();
+    if (pf.cp !== acct.pass) { setPErr({ pass: "La contraseña actual no es correcta" }); return; }
+    if (pf.np.length < 8) { setPErr({ pass: "La nueva contraseña debe tener al menos 8 caracteres" }); return; }
+    if (pf.np === pf.cp) { setPErr({ pass: "La nueva contraseña debe ser distinta a la actual" }); return; }
+    if (pf.np !== pf.np2) { setPErr({ pass: "Las contraseñas nuevas no coinciden" }); return; }
+    updAcct({ pass: pf.np }); setPv(null); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); say("Contraseña actualizada");
+  };
+  const goAuth = (v) => { setAView(v); setAErr(""); setASent(false); setShowPw(false); setAf({ ident: "", email: "", name: "", id: "", pass: "", pass2: "" }); };
+  const doLogin = (e) => {
+    e.preventDefault();
+    const q = af.ident.trim().toLowerCase();
+    if (!q || !af.pass) { setAErr("Escribe tu correo o usuario y tu contraseña"); return; }
+    const u = users.find(x => (x.email.toLowerCase() === q || x.name.toLowerCase() === q) && x.pass === af.pass);
+    if (!u) { setAErr("Usuario o contraseña incorrectos"); return; }
+    setAcct(u); goAuth("login"); say(`Hola de nuevo, ${u.name}`);
+  };
+  const doRegister = (e) => {
+    e.preventDefault();
+    const email = af.email.trim().toLowerCase(), name = af.name.trim(), id = af.id.trim().toUpperCase();
+    if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
+    if (!name || !id) { setAErr("Elige un nombre de usuario y un ID"); return; }
+    if (af.pass.length < 8) { setAErr("La contraseña debe tener al menos 8 caracteres"); return; }
+    if (af.pass !== af.pass2) { setAErr("Las contraseñas no coinciden"); return; }
+    if (users.some(u => u.email.toLowerCase() === email)) { setAErr("Ya existe una cuenta con ese correo"); return; }
+    if (users.some(u => u.name.toLowerCase() === name.toLowerCase())) { setAErr("Ese nombre de usuario ya está en uso"); return; }
+    const u = { email, name, id, pass: af.pass, h: Math.floor(Math.random() * 360) };
+    setUsers(l => [...l, u]); setAcct(u); goAuth("login"); say(`Cuenta creada. ¡Bienvenido, ${name}!`);
+  };
+  const doForgot = (e) => { e.preventDefault(); if (!EMAIL_RE.test(af.email.trim())) { setAErr("Escribe un correo válido"); return; } setASent(true); };
+  const logout = () => { setAcct(null); setPv(null); setCodeSent(null); goAuth("login"); say("Sesión cerrada"); };
+  const playList = (pl, stay) => {
+    const songs = pl.ids.map(id => CATALOG.find(c => c.id === id)).filter(Boolean);
+    if (!songs.length) { say("Esta playlist está vacía"); return; }
+    setQueue(songs); setIdx(0); setPos(0); setPlaying(true); if (!stay) { setMode("playing"); setPanel(true); } setMenu(false); say(`Reproduciendo “${pl.name}”`);
+  };
+  const saveList = () => {
+    if (!queue.length) { say("La cola está vacía"); return; }
+    const n = playlists.length + 1;
+    setPlaylists(l => [...l, { id: Date.now(), name: `Mi playlist ${n}`, h: queue[0].h, ids: queue.map(s => s.id) }]);
+    say(`Guardada como “Mi playlist ${n}”`);
+  };
+  const saveOffline = (s) => {
+    if (offIds.includes(s.id)) { say("Ya está disponible sin conexión"); return; }
+    setOffIds(l => [...l, s.id]); say(`“${s.t}” guardada sin conexión`);
+  };
+  const rmOffline = (id) => { setOffIds(l => l.filter(x => x !== id)); say("Descarga eliminada"); };
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
   const addFriend = (e) => {
     e.preventDefault();
@@ -212,87 +400,119 @@ function App() {
 
   const add = (s) => {
     if (queue.some(x => x.id === s.id)) { say("Esa canción ya está en la cola"); return; }
-    setQueue(q => [...q, s]); if (queue.length === 0) { setPos(0); setPlaying(true); } setMode("playing"); setPanel(true); say(`Añadida: ${s.t}`);
+    setQueue(q => [...q, s]); if (queue.length === 0) { setPos(0); setPlaying(true); } say(`Añadida: ${s.t}`);
   };
-  const remove = (id) => setQueue(q => q.filter(x => x.id !== id));
-  const next = () => { setQueue(q => (q.length > 1 ? (loop ? [...q.slice(1), q[0]] : q.slice(1)) : q)); setPos(0); };
-  const prev = () => { setQueue(q => (q.length > 1 ? [q[q.length - 1], ...q.slice(0, -1)] : q)); setPos(0); };
+  const playNowSong = (s) => {
+    const k = queue.findIndex(x => x.id === s.id);
+    if (k >= 0) { setIdx(k); setPos(0); setPlaying(true); return; }
+    const at = queue.length ? idx + 1 : 0;
+    setQueue(q => { const n = [...q]; n.splice(at, 0, s); return n; }); setIdx(at); setPos(0); setPlaying(true); say(`Suena: ${s.t}`);
+  };
+  const playNext = (s) => {
+    if (!queue.length) { playNowSong(s); return; }
+    if (cur && cur.id === s.id) { say("Esa ya está sonando"); return; }
+    const rest = queue.filter(x => x.id !== s.id), ci = rest.findIndex(x => x.id === cur.id);
+    rest.splice(ci + 1, 0, s); setQueue(rest); setIdx(ci); say(`“${s.t}” sonará a continuación`);
+  };
+  const jumpTo = (i) => { setIdx(i); setPos(0); setPlaying(true); };
+  const remove = (id) => {
+    const k = queue.findIndex(x => x.id === id); if (k < 0) return;
+    const nl = queue.length - 1;
+    if (k < idx) setIdx(idx - 1); else if (k === idx) { setPos(0); setIdx(Math.min(idx, Math.max(nl - 1, 0))); }
+    setQueue(q => q.filter(x => x.id !== id));
+  };
+  const next = () => { if (!queue.length) return; const j = idx < queue.length - 1 ? idx + 1 : (loop ? 0 : -1); if (j < 0) { say("Es la última de la lista"); return; } if (nf.song) say(`Ahora suena: ${queue[j].t}`); setIdx(j); setPos(0); };
+  const prev = () => { if (!queue.length) return; if (pos > 3) { setPos(0); return; } setIdx(idx > 0 ? idx - 1 : (loop ? queue.length - 1 : 0)); setPos(0); };
   const sendMsg = (e) => { e.preventDefault(); if (!draft.trim()) return; setMsgs(m => [...m, { who: "Tú", text: draft }]); setDraft(""); if (sound) say("🔔 Mensaje enviado"); };
 
   const playingMode = mode === "playing";
   const showPanel = playingMode && panel;
-  const btn = "grid place-items-center rounded-full transition-colors hover:bg-white/10 text-[#d9d3ea]";
+  const plV = playlists.find(x => x.id === plView);
+  const plSongs = plV ? plV.ids.map(id => CATALOG.find(c => c.id === id)).filter(Boolean) : [];
+  const mine = acct || { name: "Invitado", id: "----", h: 265 };
+  const st = STATUS.find(x => x.id === me.status) || STATUS[0];
+  const musicLine = me.musicMode === "off" ? "" : me.musicMode === "custom" ? me.music : (cur && playing ? `${cur.t} · ${cur.a}` : "");
+  const artists = [...new Set(CATALOG.map(c => c.a))];
+  const hres = CATALOG.filter(c => (!hArt || c.a === hArt) && (c.t + " " + c.a).toLowerCase().includes(hq.trim().toLowerCase()));
+  const navBtn = ([l, ic, fn]) => (
+    <button key={l} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); fn(); }} className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left hover:bg-surf2 transition-colors"><Ic d={ic} className="text-acc" />{l}</button>
+  );
+  const btn = "grid place-items-center rounded-full transition-colors hover:bg-hov/10 text-tx2";
 
   return (
-    <div className="h-full flex flex-col relative overflow-hidden" style={{ background: "radial-gradient(1200px 600px at 50% -10%, #251f3d 0%, #12101a 60%)" }}>
+    <div className="h-full flex flex-col relative overflow-hidden" style={{ background: "radial-gradient(1200px 600px at 50% -10%, rgb(var(--glow)) 0%, rgb(var(--ink)) 60%)" }}>
       {/* Barra superior */}
       <header className="flex items-center gap-3 px-4 pt-4 pb-2 z-20">
-        <button onClick={() => setMenu(true)} className={`${btn} w-11 h-11 bg-[#1d1a2b] border border-[#2c2840]`} aria-label="Abrir menú"><Ic d={P.menu} /></button>
-        <button onClick={() => setMode("start")} className="font-extrabold tracking-tight text-lg rounded-lg px-1 hover:text-[#c3b8ff] transition-colors" aria-label="Ir al inicio">tuki</button>
+        <button onClick={() => setMenu(true)} className={`${btn} w-11 h-11 bg-surf border border-line`} aria-label="Abrir menú"><Ic d={P.menu} /></button>
+        <button onClick={() => setMode("start")} className="font-extrabold tracking-tight text-lg rounded-lg px-1 hover:text-acc3 transition-colors" aria-label="Ir al inicio">tuki</button>
         {room && (
-          <button onClick={() => setModal("sala")} className="ml-1 flex items-center gap-2 px-3 h-9 rounded-full bg-[#1d1a2b] border border-[#2c2840] text-sm hover:bg-[#262238] transition-colors max-w-[50vw]" aria-label="Abrir mi sala">
-            <span className="w-2 h-2 rounded-full bg-[#7be0a8] shrink-0" /><span className="truncate">{room.name}</span><span className="text-[#9a93b3] tabular-nums">{room.members.length}/6</span>
+          <button onClick={() => setModal("sala")} className="ml-1 flex items-center gap-2 px-3 h-9 rounded-full bg-surf border border-line text-sm hover:bg-surf2 transition-colors max-w-[50vw]" aria-label="Abrir mi sala">
+            <span className="w-2 h-2 rounded-full bg-ok shrink-0" /><span className="truncate">{room.name}</span><span className="text-mut tabular-nums">{room.members.length}/6</span>
           </button>
+        )}
+        {playingMode && (
+          <button onClick={() => setMode("start")} className={`${btn} ml-auto w-10 h-10 bg-surf border border-line hover:bg-surf2`} aria-label="Ir al inicio y buscar música" title="Inicio"><Ic d={P.home} s={18} /></button>
         )}
       </header>
 
       {/* Zona principal */}
       <main className="flex-1 min-h-0 flex gap-4 px-4 pb-2">
-        <section className="relative flex-1 min-w-0 flex flex-col items-center justify-center text-center">
+        <section className={`relative flex-1 min-w-0 min-h-0 flex flex-col items-center justify-center text-center`}>
           {!playingMode ? (
             <div className="w-full max-w-xl flex flex-col items-center gap-8">
               <div>
                 <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight leading-[1.05]">Disfruta con<br />tus panas tuki</h1>
-                <p className="mt-3 text-[#9a93b3]">Elige una canción y suena igual para todos en la sala.</p>
               </div>
               <SearchBox onAdd={add} big queueIds={queue.map(x => x.id)} />
-              <button onClick={() => say("Música sin conexión: aquí verás tus canciones guardadas")} className="flex items-center gap-3 px-5 py-3 rounded-2xl border border-dashed border-[#3a3556] text-[#c9c1e6] hover:border-[#9d8cff] hover:text-white transition-colors">
+              <button onClick={() => { setTab("off"); setModal("ajustes"); }} className="flex items-center gap-3 px-5 py-3 rounded-2xl border border-dashed border-line2 text-tx3 hover:border-acc hover:text-hi transition-colors">
                 <Ic d={P.download} /><span className="text-sm">Música sin conexión</span>
               </button>
             </div>
           ) : cur ? (
             <div className="flex flex-col items-center gap-5 w-full">
               <div className={`relative aspect-square w-[min(52vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur.h)}>
-                <span className="absolute inset-[38%] rounded-full bg-[#12101a] border border-white/10" />
+                <span className="absolute inset-[38%] rounded-full bg-ink border border-hov/10" />
               </div>
               <div className="min-w-0 max-w-full">
                 <div className="text-2xl font-bold truncate">{cur.t}</div>
-                <div className="text-[#9a93b3]">{cur.a}</div>
+                <div className="text-mut">{cur.a}</div>
               </div>
             </div>
           ) : (
-            <div className="text-[#9a93b3]">La cola está vacía. Busca una canción para empezar.</div>
+            <div className="text-mut">La cola está vacía. Busca una canción para empezar.</div>
           )}
           {playingMode && cur && (
-            <button onClick={() => say(`Descargando “${cur.t}” para escuchar sin conexión`)} className="absolute top-0 right-0 w-10 h-10 grid place-items-center rounded-full text-[#9a93b3] hover:text-white hover:bg-white/10 transition-colors" aria-label="Descargar canción para escuchar sin conexión" title="Descargar para escuchar sin conexión"><Ic d={P.download} s={18} /></button>
+            <button onClick={() => saveOffline(cur)} className="absolute top-0 right-0 w-10 h-10 grid place-items-center rounded-full text-mut hover:text-hi hover:bg-hov/10 transition-colors" aria-label="Descargar canción para escuchar sin conexión" title="Descargar para escuchar sin conexión"><Ic d={P.download} s={18} /></button>
           )}
         </section>
 
         {/* Panel derecho */}
         {showPanel && (
-          <aside className="hidden md:flex w-[340px] shrink-0 flex-col gap-3 rounded-3xl bg-[#171424]/90 border border-[#2c2840] p-4 min-h-0">
+          <aside className="hidden md:flex w-[340px] shrink-0 flex-col gap-3 rounded-3xl bg-panel/90 border border-line p-4 min-h-0">
             <SearchBox onAdd={add} queueIds={queue.map(x => x.id)} />
             <div className="flex items-baseline justify-between px-1 pt-1">
-              <h2 className="font-semibold">En la cola</h2><span className="text-xs text-[#9a93b3]">{queue.length} canciones</span>
+              <h2 className="font-semibold">En la cola</h2><span className="text-xs text-mut">{queue.length} canciones</span>
             </div>
             <ul className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 space-y-1">
               {queue.map((s, i) => (
-                <li key={s.id} className={`group flex items-center gap-3 p-2 rounded-xl ${i === 0 ? "bg-[#262238]" : "hover:bg-[#1d1a2b]"}`}>
-                  <span className="w-11 h-11 rounded-lg shrink-0 grid place-items-center" style={art(s.h)}>{i === 0 && playing && <Ic d={P.note} s={16} className="text-white drop-shadow" />}</span>
-                  <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${i === 0 ? "text-[#c3b8ff] font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-[#9a93b3]">{s.a} · {s.d}</span></span>
-                  <button onClick={() => remove(s.id)} className="w-9 h-9 grid place-items-center rounded-full text-[#9a93b3] hover:text-[#ff8aa8] hover:bg-white/5" aria-label={`Quitar ${s.t} de la cola`}><Ic d={P.trash} s={18} /></button>
+                <li key={s.id} className={`group flex items-center gap-3 p-2 rounded-xl ${i === idx ? "bg-surf2" : "hover:bg-surf"}`}>
+                  <button onClick={() => jumpTo(i)} className="flex items-center gap-3 min-w-0 flex-1 text-left" aria-label={`Reproducir ${s.t}`}>
+                    <span className="w-11 h-11 rounded-lg shrink-0 grid place-items-center" style={art(s.h)}>{i === idx && playing && <Ic d={P.note} s={16} className="text-white drop-shadow" />}</span>
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${i === idx ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
+                  </button>
+                  <button onClick={() => remove(s.id)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar ${s.t} de la cola`}><Ic d={P.trash} s={18} /></button>
                 </li>
               ))}
-              {queue.length === 0 && <li className="text-sm text-[#9a93b3] px-2 py-6 text-center">Nada en la cola. Añade música con el buscador.</li>}
+              {queue.length === 0 && <li className="text-sm text-mut px-2 py-6 text-center">Nada en la cola. Añade música con el buscador.</li>}
             </ul>
             <div className="relative">
-              <button onClick={() => setShare(v => !v)} className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-[#9d8cff] text-[#15121f] font-semibold hover:bg-[#b0a2ff] transition-colors">
+              <button onClick={() => setShare(v => !v)} className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">
                 <Ic d={P.share} s={18} />Guardar o compartir
               </button>
               {share && (
-                <div className="absolute bottom-full mb-2 w-full rounded-2xl bg-[#1d1a2b] border border-[#2c2840] p-1.5 shadow-2xl shadow-black/50">
+                <div className="absolute bottom-full mb-2 w-full rounded-2xl bg-surf border border-line p-1.5 shadow-2xl shadow-black/50">
                   {[["Guardar lista", "Lista guardada"], ["Compartir enlace de la sala", "Enlace copiado"], ["Escuchar sin conexión", "Descarga iniciada"]].map(([l, m]) => (
-                    <button key={l} onClick={() => { setShare(false); say(m); }} className="w-full text-left px-3 py-2.5 rounded-xl text-sm hover:bg-[#262238]">{l}</button>
+                    <button key={l} onClick={() => { setShare(false); if (l === "Guardar lista") saveList(); else say(m); }} className="w-full text-left px-3 py-2.5 rounded-xl text-sm hover:bg-surf2">{l}</button>
                   ))}
                 </div>
               )}
@@ -302,83 +522,456 @@ function App() {
       </main>
 
       {/* Barra inferior */}
-      <footer className="px-4 pb-4 pt-1 z-20">
-        {playingMode && (
-          <div className="flex items-center gap-3 text-xs text-[#9a93b3] mb-2 max-w-3xl mx-auto">
-            <span className="w-9 text-right tabular-nums">{fmt(pos)}</span>
-            <input type="range" min="0" max={cur ? secs(cur.d) : 1} value={pos} onChange={e => setPos(+e.target.value)} className="flex-1 accent-[#9d8cff]" aria-label="Progreso" />
-            <span className="w-9 tabular-nums">{cur ? cur.d : "0:00"}</span>
-          </div>
-        )}
-        <div className="flex items-center gap-2 rounded-3xl bg-[#171424]/90 border border-[#2c2840] px-3 py-2.5">
+      <footer className="px-3 sm:px-4 pb-4 pt-1 z-20">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3 rounded-2xl bg-panel/90 border border-line px-2 sm:px-3 py-2">
+          <div className="flex items-center gap-3 min-w-0">
           {/* Chat */}
-          <div className="relative">
-            <button onClick={() => setChat(v => !v)} className={`flex items-center gap-2 px-4 h-11 rounded-full border transition-colors ${chat ? "bg-[#9d8cff] text-[#15121f] border-transparent" : "border-[#2c2840] bg-[#1d1a2b] hover:bg-[#262238]"}`} aria-expanded={chat}>
-              <Ic d={P.chat} s={18} /><span className="text-sm font-semibold">Chat</span>
+          <div className="relative flex items-center gap-2 mr-auto shrink-0">
+            <button onClick={() => { setChat(v => !v); setMeOpen(false); }} aria-label="Chat" className={`order-2 flex items-center gap-2 px-3 h-9 rounded-full border transition-colors ${chat ? "bg-acc text-onacc border-transparent" : "border-line bg-surf hover:bg-surf2"}`} aria-expanded={chat}>
+              <Ic d={P.chat} s={16} /><span className="hidden sm:inline text-sm font-semibold">Chat</span>
             </button>
             {chat && (
-              <div className="absolute bottom-full mb-3 left-0 w-[min(320px,calc(100vw-2rem))] rounded-2xl bg-[#1d1a2b] border border-[#2c2840] shadow-2xl shadow-black/60 overflow-hidden">
-                <div className="flex items-center justify-between px-4 py-3 border-b border-[#2c2840]">
+              <div className="absolute bottom-full mb-3 left-0 w-[min(320px,calc(100vw-2rem))] rounded-2xl bg-surf border border-line shadow-2xl shadow-black/60 overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-3 border-b border-line">
                   <span className="font-semibold text-sm">Chat de la sala</span>
-                  <button onClick={() => { setSound(v => !v); }} role="switch" aria-checked={sound} className="flex items-center gap-2 text-xs text-[#b4acd0] hover:text-white">
+                  <button onClick={() => { setSound(v => !v); }} role="switch" aria-checked={sound} className="flex items-center gap-2 text-xs text-tx3 hover:text-hi">
                     <Ic d={sound ? P.bell : P.bellOff} s={16} />Sonido {sound ? "activado" : "silenciado"}
-                    <span className={`w-8 h-[18px] rounded-full p-0.5 transition-colors ${sound ? "bg-[#9d8cff]" : "bg-[#3a3556]"}`}><span className={`block w-3.5 h-3.5 rounded-full bg-white transition-transform ${sound ? "translate-x-3.5" : ""}`} /></span>
+                    <span className={`w-8 h-[18px] rounded-full p-0.5 transition-colors ${sound ? "bg-acc" : "bg-line2"}`}><span className={`block w-3.5 h-3.5 rounded-full bg-white transition-transform ${sound ? "translate-x-3.5" : ""}`} /></span>
                   </button>
                 </div>
                 <div className="h-40 overflow-y-auto px-4 py-3 space-y-2 text-sm">
-                  {msgs.map((m, i) => <div key={i}><span className={`font-semibold ${m.who === "Tú" ? "text-[#c3b8ff]" : "text-[#ff9cc4]"}`}>{m.who}</span> <span className="text-[#d9d3ea]">{m.text}</span></div>)}
+                  {msgs.map((m, i) => <div key={i}><span className={`font-semibold ${m.who === "Tú" ? "text-acc3" : "text-nick"}`}>{m.who}</span> <span className="text-tx2">{m.text}</span></div>)}
                 </div>
-                <form onSubmit={sendMsg} className="flex items-center gap-2 p-2 border-t border-[#2c2840]">
-                  <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Escribe a tus panas" className="flex-1 bg-[#12101a] rounded-full px-4 py-2 text-sm outline-none placeholder:text-[#7d7696]" />
-                  <button className={`${btn} w-9 h-9 bg-[#9d8cff] text-[#15121f]`} aria-label="Enviar"><Ic d={P.send} s={16} /></button>
+                <form onSubmit={sendMsg} className="flex items-center gap-2 p-2 border-t border-line">
+                  <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Escribe a tus panas" className="flex-1 bg-ink rounded-full px-4 py-2 text-sm outline-none placeholder:text-mut2" />
+                  <button className={`${btn} w-9 h-9 bg-acc text-onacc`} aria-label="Enviar"><Ic d={P.send} s={16} /></button>
                 </form>
               </div>
             )}
+            {/* Perfil y estado */}
+            <button onClick={() => { if (!acct) { setModal("perfil"); return; } setMeOpen(v => !v); setChat(false); }} className="order-1 relative w-9 h-9 rounded-full shrink-0" aria-label="Tu perfil y estado" aria-expanded={meOpen}>
+              <Av u={mine} cls="w-9 h-9" /><span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-panel ${st.c}`} />
+            </button>
+            {meOpen && acct && (
+              <>
+                <div className="fixed inset-0 z-[-1]" onClick={() => setMeOpen(false)} />
+                <div className="absolute bottom-full mb-3 left-0 w-[min(340px,calc(100vw-2rem))] max-h-[70vh] overflow-y-auto rounded-2xl bg-surf border border-line shadow-2xl shadow-black/60" role="dialog" aria-label="Tu estado">
+                  <div className="flex items-center gap-3 p-4 border-b border-line">
+                    <div className="relative shrink-0"><Av u={mine} cls="w-12 h-12" /><span className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full ring-2 ring-surf ${st.c}`} /></div>
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{mine.name} <span className="text-sm font-normal text-mut">#{mine.id}</span></div>
+                      <div className="text-xs text-mut truncate">{st.n}{me.think ? ` · ${me.think}` : ""}</div>
+                      {musicLine && <div className="text-xs text-acc3 truncate">♪ {musicLine}</div>}
+                    </div>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    <div>
+                      <label className={lab} htmlFor="me-think">¿Qué estás pensando hoy?</label>
+                      <input id="me-think" maxLength={80} value={me.think} onChange={e => setMeF("think", e.target.value)} placeholder="Cuéntales cómo vas" className={inp} />
+                    </div>
+                    <div>
+                      <div className={lab}>¿Qué música estás escuchando?</div>
+                      <div className="flex gap-2">
+                        {[["auto", "Automático"], ["custom", "Escribir"], ["off", "Ocultar"]].map(([k, l]) => <button key={k} onClick={() => setMeF("musicMode", k)} aria-pressed={me.musicMode === k} className={chip(me.musicMode === k)}>{l}</button>)}
+                      </div>
+                      {me.musicMode === "auto" && <div className="mt-2 text-xs text-mut truncate">{cur ? `Ahora: ${cur.t} · ${cur.a}` : "No hay nada sonando"}</div>}
+                      {me.musicMode === "custom" && <input maxLength={80} value={me.music} onChange={e => setMeF("music", e.target.value)} placeholder="Canción o artista" aria-label="Música que estás escuchando" className={`${inp} mt-2`} />}
+                    </div>
+                    <div>
+                      <div className={lab}>Estado</div>
+                      <div role="radiogroup" aria-label="Estado" className="space-y-1">
+                        {STATUS.map(x => (
+                          <button key={x.id} role="radio" aria-checked={me.status === x.id} onClick={() => { setMeF("status", x.id); say(`Estado: ${x.n}`); }} className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm transition-colors ${me.status === x.id ? "bg-surf2" : "hover:bg-surf2"}`}>
+                            <span className={`w-3 h-3 rounded-full ${x.c}`} /><span className="flex-1">{x.n}</span>{me.status === x.id && <span className="text-acc">✓</span>}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <button onClick={() => { setMeOpen(false); setModal("perfil"); }} className="w-full py-2.5 rounded-xl border border-line text-sm hover:bg-surf2">Editar perfil</button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+            {!playingMode && cur && (
+              <button onClick={() => setMode("playing")} className="hidden min-[1100px]:flex items-center gap-2 min-w-0 w-48 text-left rounded-xl p-1 hover:bg-surf2 transition-colors" aria-label="Abrir el reproductor">
+                <span className="w-9 h-9 rounded-lg shrink-0 grid place-items-center" style={art(cur.h)}>{playing && <Ic d={P.note} s={14} className="text-white drop-shadow" />}</span>
+                <span className="min-w-0"><span className="block truncate text-sm font-semibold">{cur.t}</span><span className="block truncate text-xs text-mut">{cur.a}</span></span>
+              </button>
+            )}
           </div>
 
-          {/* Controles */}
-          <div className="flex-1 flex items-center justify-center gap-1 sm:gap-3">
-            <button onClick={() => setLoop(v => !v)} className={`${btn} w-10 h-10 ${loop ? "text-[#9d8cff] bg-[#9d8cff]/15" : ""}`} aria-pressed={loop} aria-label="Repetir"><Ic d={P.repeat} s={18} /></button>
-            <button onClick={prev} className={`${btn} w-10 h-10`} aria-label="Anterior"><Ic d={P.prev} s={20} fill /></button>
-            <button onClick={() => { if (queue.length === 0) { say("Busca una canción para empezar"); return; } if (!playingMode) { setMode("playing"); setPlaying(true); } else setPlaying(v => !v); }} className="w-12 h-12 grid place-items-center rounded-full bg-white text-[#15121f] hover:scale-105 transition-transform" aria-label={playing ? "Pausa" : "Reproducir"}>
-              {playing && playingMode ? <Ic d="M7 4h3v16H7zM14 4h3v16h-3z" fill s={20} /> : <Ic d="M7 4l13 8-13 8z" fill s={20} />}
-            </button>
-            <button onClick={next} className={`${btn} w-10 h-10`} aria-label="Siguiente"><Ic d={P.next} s={20} fill /></button>
-            <div className="hidden sm:flex items-center gap-2 ml-2">
-              <button onClick={() => setVol(v => (v === 0 ? 70 : 0))} className={`${btn} w-9 h-9`} aria-label="Silenciar"><Ic d={vol === 0 ? P.mute : P.vol} s={18} /></button>
-              <input type="range" min="0" max="100" value={vol} onChange={e => setVol(+e.target.value)} className="w-24 accent-[#9d8cff]" aria-label="Volumen" />
+          <div className="w-[clamp(150px,46vw,520px)] flex flex-col items-center gap-1">
+            <div className="relative flex items-center gap-1 sm:gap-2">
+              <button onClick={() => setLoop(v => !v)} className={`${btn} w-8 h-8 ${loop ? "text-acc" : "text-mut"}`} aria-pressed={loop} aria-label="Repetir"><Ic d={P.repeat} s={16} /></button>
+              <button onClick={prev} className={`${btn} w-8 h-8`} aria-label="Anterior"><Ic d={P.prev} s={18} fill /></button>
+              <button onClick={() => { if (queue.length === 0) { say("Busca una canción para empezar"); return; } setPlaying(v => !v); }} className="w-10 h-10 grid place-items-center rounded-full bg-hi text-ink hover:scale-105 transition-transform" aria-label={playing ? "Pausa" : "Reproducir"}>
+                {playing ? <Ic d="M7 4h3v16H7zM14 4h3v16h-3z" fill s={18} /> : <Ic d="M7 4l13 8-13 8z" fill s={18} />}
+              </button>
+              <button onClick={next} className={`${btn} w-8 h-8`} aria-label="Siguiente"><Ic d={P.next} s={18} fill /></button>
+              <div className="hidden md:flex absolute left-full ml-3 items-center gap-1">
+                <button onClick={() => setVol(v => (v === 0 ? 70 : 0))} className={`${btn} w-8 h-8 text-mut`} aria-label="Silenciar"><Ic d={vol === 0 ? P.mute : P.vol} s={16} /></button>
+                <input type="range" min="0" max="100" value={vol} onChange={e => setVol(+e.target.value)} style={{ "--p": `${vol}%` }} className="slim w-20" aria-label="Volumen" />
+              </div>
+            </div>
+            <div className="w-full flex items-center gap-2 text-[11px] text-mut tabular-nums">
+              <span className="w-8 text-right">{fmt(cur ? Math.min(pos, secs(cur.d)) : 0)}</span>
+              <input type="range" min="0" max={cur ? secs(cur.d) : 1} value={cur ? Math.min(pos, secs(cur.d)) : 0} disabled={!cur} onChange={e => setPos(+e.target.value)} style={{ "--p": cur ? `${Math.min(100, pos / secs(cur.d) * 100)}%` : "0%" }} className="slim flex-1 min-w-0" aria-label="Progreso" />
+              <span className="w-8">{cur ? cur.d : "0:00"}</span>
             </div>
           </div>
 
-          {/* Plegar panel */}
-          <button onClick={() => { if (!playingMode) { if (queue.length) { setMode("playing"); setPanel(true); } else say("Añade una canción para ver la lista"); } else setPanel(v => !v); }} className={`flex items-center gap-2 px-4 h-11 rounded-full border transition-colors ${showPanel ? "bg-[#262238] border-[#3a3556]" : "border-[#2c2840] bg-[#1d1a2b] hover:bg-[#262238]"}`} aria-pressed={showPanel}>
-            <Ic d={P.panel} s={18} /><span className="hidden sm:inline text-sm font-semibold">{showPanel ? "Ocultar lista" : "Ver lista"}</span>
-          </button>
+          <div className="flex items-center justify-end gap-2">
+            <button onClick={() => { if (!playingMode) { if (queue.length) { setMode("playing"); setPanel(true); } else say("Añade una canción para ver la lista"); } else setPanel(v => !v); }} className={`flex items-center gap-2 px-3 h-9 rounded-full border transition-colors ${showPanel ? "bg-surf2 border-line2" : "border-line hover:bg-surf2"}`} aria-pressed={showPanel}><Ic d={P.panel} s={16} /><span className="hidden sm:inline text-sm font-semibold">{showPanel ? "Ocultar lista" : "Ver lista"}</span></button>
+          </div>
         </div>
       </footer>
 
+      {/* Ventana de playlist */}
+      {plV && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setPlView(null)}>
+          <div className="w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl bg-surf border border-line" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={plV.name}>
+            <div className="flex items-center gap-3 p-5 pb-3">
+              <span className="w-14 h-14 rounded-xl shrink-0" style={art(plV.h)} />
+              <div className="min-w-0 flex-1"><h2 className="text-xl font-bold truncate">{plV.name}</h2><div className="text-sm text-mut">{plSongs.length} canciones</div></div>
+              <button onClick={() => setPlView(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+            </div>
+            <ul className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 space-y-1">
+              {plSongs.map(s => (
+                <li key={s.id} className="p-2 rounded-xl hover:bg-surf2">
+                  <div className="flex items-center gap-3">
+                    <span className="w-11 h-11 rounded-lg shrink-0" style={art(s.h)} />
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${cur && cur.id === s.id ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
+                    {cur && cur.id === s.id && <span className="text-xs text-acc3">Sonando</span>}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-2 pl-14">
+                    <button onClick={() => playNowSong(s)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">Reproducir ya</button>
+                    <button onClick={() => playNext(s)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">Después de la actual</button>
+                    <button onClick={() => add(s)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">{queue.some(x => x.id === s.id) ? "En la cola" : "Añadir a la cola"}</button>
+                  </div>
+                </li>
+              ))}
+              {plSongs.length === 0 && <li className="text-sm text-mut text-center py-8">Esta playlist está vacía.</li>}
+            </ul>
+            <div className="p-3 border-t border-line"><button onClick={() => { playList(plV, true); setPlView(null); }} className="w-full py-2.5 rounded-xl border border-line text-sm hover:bg-surf2">Reproducir toda la playlist</button></div>
+          </div>
+        </div>
+      )}
+
       {/* Menú lateral */}
       <div className={`fixed inset-0 z-40 bg-black/50 transition-opacity ${menu ? "opacity-100" : "opacity-0 pointer-events-none"}`} onClick={() => setMenu(false)} />
-      <nav className={`fixed top-0 bottom-0 left-0 z-50 w-72 bg-[#171424] border-r border-[#2c2840] p-4 transition-transform duration-300 ${menu ? "translate-x-0" : "-translate-x-full"}`} aria-hidden={!menu}>
+      <nav className={`fixed top-0 bottom-0 left-0 z-50 w-72 flex flex-col bg-panel border-r border-line p-4 transition-transform duration-300 ${menu ? "translate-x-0" : "-translate-x-full"}`} aria-hidden={!menu}>
         <div className="flex items-center justify-between mb-6 pt-[env(safe-area-inset-top,0px)]">
           <span className="font-extrabold text-lg">tuki</span>
           <button onClick={() => setMenu(false)} className={`${btn} w-10 h-10`} aria-label="Cerrar menú"><Ic d={P.x} /></button>
         </div>
-        {[["Amigos", P.users, () => setModal("amigos")], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(([l, ic, fn]) => (
-          <button key={l} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); fn(); }} className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left hover:bg-[#262238] transition-colors"><Ic d={ic} className="text-[#9d8cff]" />{l}</button>
-        ))}
+        <div className="flex-1 min-h-0 overflow-y-auto pb-12 space-y-0.5">
+          {navBtn(["Inicio", P.home, () => setMode("start")])}
+          <button tabIndex={menu ? 0 : -1} onClick={() => setPlOpen(v => !v)} aria-expanded={plOpen} className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left hover:bg-surf2 transition-colors">
+            <Ic d={P.list} className="text-acc" /><span className="flex-1">Playlist</span><span className="text-xs text-mut tabular-nums">{playlists.length}</span><Ic d={P.chev} s={18} className={`text-mut transition-transform ${plOpen ? "rotate-180" : ""}`} />
+          </button>
+          {plOpen && (
+            <ul className="ml-5 pl-2 border-l border-line space-y-0.5 pb-1">
+              {playlists.map(pl => (
+                <li key={pl.id}>
+                  <button tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); setPlView(pl.id); }} className="w-full flex items-center gap-3 px-2 py-2 rounded-xl text-left hover:bg-surf2 transition-colors">
+                    <span className="w-10 h-10 rounded-lg shrink-0" style={art(pl.h)} />
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm">{pl.name}</span><span className="block text-xs text-mut">{pl.ids.length} canciones</span></span>
+                  </button>
+                </li>
+              ))}
+              {playlists.length === 0 && <li className="px-2 py-3 text-xs text-mut">Aún no tienes playlists. Guarda tu cola desde “Guardar o compartir”.</li>}
+            </ul>
+          )}
+          {[["Amigos", P.users, () => setModal("amigos")], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
+        </div>
+        <div className="absolute bottom-0 left-0 right-0 px-5 text-xs text-mut2" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>tuki v{APP_VERSION}</div>
       </nav>
 
       {/* Modal base */}
-      {modal && modal !== "amigos" && modal !== "sala" && (
+      {modal && modal !== "amigos" && modal !== "sala" && modal !== "ajustes" && modal !== "perfil" && (
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
-          <div className="w-full max-w-md rounded-3xl bg-[#1d1a2b] border border-[#2c2840] p-6" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-3xl bg-surf border border-line p-6" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold">{modal === "ajustes" ? "Ajustes" : "Perfil"}</h2>
               <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
-            <div className="rounded-2xl border border-dashed border-[#3a3556] p-8 text-center text-sm text-[#9a93b3]">
+            <div className="rounded-2xl border border-dashed border-line2 p-8 text-center text-sm text-mut">
               {modal === "ajustes" ? "Espacio listo para tus opciones de ajustes." : "Espacio listo para los datos del perfil."}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmar quitar descarga */}
+      {modal === "ajustes" && delOff && (
+        <div className="fixed inset-0 z-[66] grid place-items-center bg-black/60 p-4" onClick={() => setDelOff(null)}>
+          <div className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="alertdialog" aria-label="Confirmar quitar descarga">
+            <h3 className="font-bold text-lg">¿Eliminar descarga?</h3>
+            <p className="mt-2 text-sm text-tx3"><span className="text-hi font-semibold">“{delOff.t}”</span> de {delOff.a} se quitará de tu música sin conexión. Podrás volver a descargarla cuando quieras.</p>
+            <div className="flex gap-2 mt-5">
+              <button autoFocus onClick={() => setDelOff(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
+              <button onClick={() => { rmOffline(delOff.id); setDelOff(null); }} className="flex-1 py-2.5 rounded-xl bg-negb text-onneg font-semibold hover:opacity-90">Eliminar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Perfil */}
+      {modal === "perfil" && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-surf border border-line p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Perfil">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-xl font-bold">{acct ? "Perfil" : aView === "forgot" ? "Recuperar contraseña" : "Tu cuenta"}</h2>
+              <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+            </div>
+
+            {acct ? (
+              <div>
+                <div className="flex flex-col items-center text-center py-4">
+                  <Av u={acct} cls="w-20 h-20" />
+                  <div className="mt-3 text-xl font-bold">{acct.name} <span className="text-base font-normal text-mut">#{acct.id}</span></div>
+                  <div className="text-sm text-mut">{acct.email}</div>
+                </div>
+                {pv === "pass" ? (
+                  <form onSubmit={doPass} className="mb-2">
+                    <button type="button" onClick={() => { setPv(null); setPErr({}); }} className="text-sm text-mut hover:text-hi mb-3">Volver</button>
+                    <div className="text-sm font-semibold mb-3">Cambiar contraseña</div>
+                    <label className={lab} htmlFor="cp">Contraseña actual</label>
+                    <input id="cp" type="password" autoFocus autoComplete="current-password" value={pf.cp} onChange={e => setP("cp", e.target.value)} className={`${inp} mb-3`} />
+                    <label className={lab} htmlFor="np">Contraseña nueva <span className="text-mut2">(mínimo 8 caracteres)</span></label>
+                    <input id="np" type="password" autoComplete="new-password" value={pf.np} onChange={e => setP("np", e.target.value)} className={`${inp} mb-3`} />
+                    <label className={lab} htmlFor="np2">Confirmar contraseña nueva</label>
+                    <input id="np2" type="password" autoComplete="new-password" value={pf.np2} onChange={e => setP("np2", e.target.value)} className={inp} />
+                    <p className="min-h-5 mt-2 text-sm text-neg">{pErr.pass}</p>
+                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Guardar contraseña</button>
+                  </form>
+                ) : (
+                  <div className="space-y-5 mb-5">
+                    <div>
+                      <div className="text-sm font-semibold mb-2">Foto de perfil</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="px-4 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 cursor-pointer focus-within:ring-2 focus-within:ring-acc3"><input type="file" accept="image/*" className="sr-only" onChange={onFile} />Subir desde mi equipo</label>
+                        {acct.photo && <button onClick={() => { updAcct({ photo: null }); say("Foto quitada"); }} className="px-4 py-2.5 rounded-xl border border-line text-sm hover:bg-surf2">Quitar foto</button>}
+                      </div>
+                      <form onSubmit={applyUrl} className="flex gap-2 mt-2">
+                        <input value={pf.url} onChange={e => setP("url", e.target.value)} placeholder="O pega el enlace de una imagen" aria-label="Enlace de una imagen" className={inp} />
+                        <button className="px-4 rounded-xl border border-line text-sm hover:bg-surf2">Usar</button>
+                      </form>
+                      <p className="min-h-5 mt-1 text-sm text-neg">{pErr.photo}</p>
+                    </div>
+
+                    <div>
+                      <div className="text-sm font-semibold mb-1">Nombre de usuario</div>
+                      <p className="text-xs text-mut mb-2">{lockMs > 0 ? `Podrás cambiarlo de nuevo en ${fmtLock(lockMs)}.` : "Puedes cambiarlo una vez cada 48 horas. Lo confirmaremos por correo."}</p>
+                      {!codeSent ? (
+                        <form onSubmit={sendCode} className="flex gap-2">
+                          <input value={pf.name} maxLength={16} disabled={lockMs > 0} onChange={e => setP("name", e.target.value)} placeholder={acct.name} aria-label="Nuevo nombre de usuario" className={`${inp} disabled:opacity-50`} />
+                          <button disabled={lockMs > 0} className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-40 disabled:cursor-not-allowed">Cambiar</button>
+                        </form>
+                      ) : (
+                        <form onSubmit={confirmName}>
+                          <p className="text-sm text-tx2 mb-2">Enviamos un código de 6 dígitos a {maskMail(acct.email)}. Escríbelo para confirmar el cambio a <span className="font-semibold text-hi">{pf.name.trim()}</span>.</p>
+                          <div className="flex gap-2">
+                            <input autoFocus inputMode="numeric" maxLength={6} value={pf.code} onChange={e => setP("code", e.target.value.replace(/\D/g, ""))} placeholder="000000" aria-label="Código de confirmación" className={`${inp} tracking-widest`} />
+                            <button className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Confirmar</button>
+                          </div>
+                          <div className="flex justify-between mt-2 text-xs">
+                            <span className="text-mut2">Demo: el código es {codeSent}</span>
+                            <button type="button" onClick={() => { setCodeSent(null); setP("code", ""); }} className="text-mut hover:text-hi">Cancelar</button>
+                          </div>
+                        </form>
+                      )}
+                      <p className="min-h-5 mt-1 text-sm text-neg">{pErr.name}</p>
+                    </div>
+
+                    <button onClick={() => { setPv("pass"); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); setPErr({}); }} className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-line hover:bg-surf2 text-sm transition-colors">Cambiar contraseña<Ic d="M9 6l6 6-6 6" s={16} className="text-mut" /></button>
+                  </div>
+                )}
+                <button onClick={logout} className="mt-2 w-full py-3 rounded-2xl border border-line text-neg hover:bg-hov/5 transition-colors">Cerrar sesión</button>
+              </div>
+            ) : aView === "forgot" ? (
+              aSent ? (
+                <div>
+                  <p className="text-sm text-tx2">Si ese correo tiene una cuenta en tuki, te enviamos un enlace para crear una contraseña nueva. Revisa también la carpeta de spam.</p>
+                  <button onClick={() => goAuth("login")} className="mt-5 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Volver a iniciar sesión</button>
+                </div>
+              ) : (
+                <form onSubmit={doForgot}>
+                  <p className="text-sm text-mut mb-4">Escribe el correo de tu cuenta y te enviaremos un enlace para restablecer la contraseña.</p>
+                  <label className={lab} htmlFor="fe">Correo electrónico</label>
+                  <input id="fe" type="email" autoFocus autoComplete="email" value={af.email} onChange={e => setF("email", e.target.value)} placeholder="tucorreo@gmail.com" className={inp} />
+                  <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
+                  <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Enviar enlace</button>
+                  <button type="button" onClick={() => goAuth("login")} className="mt-2 w-full py-2.5 rounded-xl text-sm text-mut hover:text-hi">Volver</button>
+                </form>
+              )
+            ) : (
+              <div>
+                <div className="flex gap-2 mb-5">{[["login", "Iniciar sesión"], ["register", "Crear cuenta"]].map(([k, l]) => <button key={k} onClick={() => goAuth(k)} aria-pressed={aView === k} className={chip(aView === k)}>{l}</button>)}</div>
+
+                {aView === "login" ? (
+                  <form onSubmit={doLogin}>
+                    <label className={lab} htmlFor="li">Correo o nombre de usuario</label>
+                    <input id="li" autoFocus autoComplete="username" value={af.ident} onChange={e => setF("ident", e.target.value)} placeholder="tucorreo@gmail.com o shoso" className={`${inp} mb-3`} />
+                    <label className={lab} htmlFor="lp">Contraseña</label>
+                    <input id="lp" type={showPw ? "text" : "password"} autoComplete="current-password" value={af.pass} onChange={e => setF("pass", e.target.value)} className={inp} />
+                    <div className="flex items-center justify-between mt-2">
+                      <button type="button" onClick={() => setShowPw(v => !v)} className="text-xs text-mut hover:text-hi">{showPw ? "Ocultar contraseña" : "Mostrar contraseña"}</button>
+                      <button type="button" onClick={() => goAuth("forgot")} className="text-sm text-acc3 hover:underline">Olvidé mi contraseña</button>
+                    </div>
+                    <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
+                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Iniciar sesión</button>
+                  </form>
+                ) : (
+                  <form onSubmit={doRegister}>
+                    <label className={lab} htmlFor="re">Correo electrónico</label>
+                    <input id="re" type="email" autoFocus autoComplete="email" value={af.email} onChange={e => setF("email", e.target.value)} placeholder="tucorreo@gmail.com" className={`${inp} mb-3`} />
+                    <div className="grid grid-cols-[1fr_6.5rem] gap-2 mb-3">
+                      <div><label className={lab} htmlFor="rn2">Nombre de usuario</label><input id="rn2" autoComplete="username" maxLength={16} value={af.name} onChange={e => setF("name", e.target.value)} placeholder="shoso" className={inp} /></div>
+                      <div><label className={lab} htmlFor="ri">ID</label><div className="flex items-center gap-1 bg-ink border border-line focus-within:border-acc rounded-xl px-3 py-2.5"><span className="text-mut">#</span><input id="ri" maxLength={4} value={af.id} onChange={e => setF("id", e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase())} placeholder="7W7" className="w-full bg-transparent outline-none placeholder:text-mut2 tracking-wider" /></div></div>
+                    </div>
+                    <label className={lab} htmlFor="rp">Contraseña <span className="text-mut2">(mínimo 8 caracteres)</span></label>
+                    <input id="rp" type={showPw ? "text" : "password"} autoComplete="new-password" value={af.pass} onChange={e => setF("pass", e.target.value)} className={`${inp} mb-3`} />
+                    <label className={lab} htmlFor="rp2">Confirmar contraseña</label>
+                    <input id="rp2" type={showPw ? "text" : "password"} autoComplete="new-password" value={af.pass2} onChange={e => setF("pass2", e.target.value)} className={inp} />
+                    <button type="button" onClick={() => setShowPw(v => !v)} className="mt-2 text-xs text-mut hover:text-hi">{showPw ? "Ocultar contraseñas" : "Mostrar contraseñas"}</button>
+                    <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
+                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear cuenta</button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Ajustes */}
+      {modal === "ajustes" && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
+          <div className="w-full max-w-2xl h-[min(82vh,620px)] flex flex-col sm:flex-row rounded-3xl bg-surf border border-line overflow-hidden" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Ajustes">
+            <div className="sm:w-60 shrink-0 flex sm:flex-col gap-1 p-3 border-b sm:border-b-0 sm:border-r border-line overflow-x-auto">
+              <h2 className="hidden sm:block text-xl font-bold px-3 pt-2 pb-3">Ajustes</h2>
+              {[["ap", "Apariencia", "M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A3.6 3.6 0 0 0 21 10.8C21 6.5 17 3 12 3z"], ["pref", "Preferencias", P.sliders], ["notif", "Notificaciones y sonidos", P.bell], ["off", "Música sin conexión", P.download], ["help", "Ayuda", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"]].map(([k, l, ic]) => (
+                <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-sm whitespace-nowrap transition-colors ${tab === k ? "bg-surf2 text-hi font-semibold" : "text-tx3 hover:bg-surf2/60"}`}><Ic d={ic} s={18} />{l}</button>
+              ))}
+            </div>
+            <div className="flex-1 min-w-0 overflow-y-auto p-5">
+              <div className="flex items-center justify-between mb-5">
+                <h3 className="text-lg font-bold">{{ ap: "Apariencia", pref: "Preferencias", notif: "Notificaciones y sonidos", off: "Música sin conexión", help: "Ayuda" }[tab]}</h3>
+                <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+              </div>
+
+              {tab === "ap" && (
+                <div>
+                  <div className="text-sm font-semibold mb-2">Tamaño de letra</div>
+                  <div className="flex gap-2 mb-3">{[["Pequeña", 13], ["Mediana", 16], ["Grande", 19]].map(([l, v]) => <button key={l} onClick={() => setFs(v)} aria-pressed={fs === v} className={chip(fs === v)}>{l}</button>)}</div>
+                  <div className="flex items-center gap-3 mb-2">
+                    <span className="text-xs text-mut">A</span>
+                    <input type="range" min="12" max="20" step="1" value={fs} onChange={e => setFs(+e.target.value)} className="flex-1 accent-acc" aria-label="Tamaño de letra en píxeles" />
+                    <span className="text-xl text-mut leading-none">A</span>
+                    <span className="w-14 text-right text-sm tabular-nums">{fs} px</span>
+                  </div>
+                  <p className="text-sm text-mut mb-7">Así se ve el texto de la app con este tamaño.</p>
+
+                  <div className="text-sm font-semibold mb-2">Tamaño de íconos</div>
+                  <div className="flex gap-2 mb-2">{[["s", "Pequeños"], ["m", "Medianos"], ["l", "Grandes"]].map(([k, l]) => <button key={k} onClick={() => setIsz(k)} aria-pressed={isz === k} className={chip(isz === k)}>{l}</button>)}</div>
+                  <p className="text-sm text-mut mb-7">{isz === "s" ? "Más minimalista: íconos más pequeños." : isz === "l" ? "Íconos más grandes y fáciles de pulsar." : "Tamaño predeterminado."}</p>
+
+                  <div className="text-sm font-semibold mb-2">Tonos</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {THEMES.map(t => {
+                      const v = t.c.split(" ");
+                      return (
+                        <button key={t.id} onClick={() => setTheme(t.id)} aria-pressed={theme === t.id} className={`flex items-center gap-3 p-3 rounded-2xl border text-left transition-colors ${theme === t.id ? "border-acc bg-surf2" : "border-line hover:bg-surf2"}`}>
+                          <span className="flex -space-x-1.5">{[0, 1, 6].map(i => <span key={i} className="w-6 h-6 rounded-full border border-hov/20" style={{ background: "#" + v[i] }} />)}</span>
+                          <span className="flex-1 text-sm">{t.n}</span>
+                          {theme === t.id && <Ic d="M5 12l5 5L20 7" s={16} className="text-acc" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {tab === "pref" && (
+                <div>
+                  <Sw on={pref.auto} set={v => setPref(p => ({ ...p, auto: v }))} label="Iniciar tuki al encender el PC" hint="Se abre solo cuando prendes el computador." />
+                  <div className="h-px bg-line my-2" />
+                  <div className="py-3">
+                    <div className="text-sm">Al pulsar la X de la ventana</div>
+                    <div className="grid gap-2 mt-3">
+                      {[["tray", "Minimizar a la bandeja", "tuki sigue abierto en segundo plano y lo abres de nuevo desde la bandeja del sistema."], ["quit", "Cerrar por completo", "La app se cierra del todo y tendrás que abrir el launcher otra vez."]].map(([k, l, h]) => (
+                        <button key={k} onClick={() => setPref(p => ({ ...p, close: k }))} aria-pressed={pref.close === k} className={`text-left p-3 rounded-2xl border transition-colors ${pref.close === k ? "border-acc bg-surf2" : "border-line hover:bg-surf2"}`}>
+                          <div className="text-sm font-semibold">{l}</div><div className="text-xs text-mut mt-0.5">{h}</div>
+                        </button>
+                      ))}
+                    </div>
+                    <button onClick={() => say(pref.close === "tray" ? "La app se minimizaría a la bandeja" : "La app se cerraría por completo")} className="mt-3 text-sm text-acc3 hover:underline">Probar la X</button>
+                  </div>
+                </div>
+              )}
+
+              {tab === "notif" && (
+                <div>
+                  <div className="text-sm font-semibold">Sonidos</div>
+                  <Sw on={nf.msg} set={setN("msg")} label="Sonido cuando alguien habla en el chat" extra={<button onClick={ping} className="text-xs text-acc3 hover:underline mt-0.5">Probar</button>} />
+                  <Sw on={nf.join} set={setN("join")} label="Sonido cuando alguien se une a tu sala" extra={<button onClick={ping} className="text-xs text-acc3 hover:underline mt-0.5">Probar</button>} />
+                  <div className="h-px bg-line my-3" />
+                  <div className="text-sm font-semibold">Con la app en la bandeja</div>
+                  <p className="text-xs text-mut">Elige si quieres que siga sonando aunque tuki esté minimizado.</p>
+                  <Sw on={nf.trayJoin} set={setN("trayJoin")} label="Sonar cuando un amigo se une a tu sala pública" />
+                  <Sw on={nf.trayMsg} set={setN("trayMsg")} label="Sonar cuando alguien habla en el chat" />
+                  <div className="h-px bg-line my-3" />
+                  <div className="text-sm font-semibold">Avisos en pantalla</div>
+                  <Sw on={nf.joinNote} set={setN("joinNote")} label="¿Quieres que te muestre una notificación cuando alguien se una a tu sala?" />
+                  <Sw on={nf.song} set={setN("song")} label="¿Quieres que te muestre una notificación cuando se cambie la canción?" />
+                </div>
+              )}
+
+              {tab === "off" && (
+                <div>
+                  <p className="text-sm text-mut mb-4">Canciones guardadas en este equipo para escuchar sin internet.</p>
+                  <ul className="space-y-1">
+                    {offIds.map(id => CATALOG.find(c => c.id === id)).filter(Boolean).map(s => (
+                      <li key={s.id} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
+                        <span className="w-11 h-11 rounded-lg shrink-0" style={art(s.h)} />
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm">{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
+                        <button onClick={() => { add(s); setModal(null); }} className="w-9 h-9 grid place-items-center rounded-full text-acc3 hover:bg-hov/10" aria-label={`Reproducir ${s.t}`}><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
+                        <button onClick={() => setDelOff(s)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar descarga de ${s.t}`} title="Quitar descarga"><Ic d={P.x} s={17} /></button>
+                      </li>
+                    ))}
+                    {offIds.length === 0 && <li className="text-sm text-mut text-center py-10">Aún no tienes música descargada. Pulsa el ícono de descarga mientras suena una canción para guardarla.</li>}
+                  </ul>
+                </div>
+              )}
+
+              {tab === "help" && (
+                <div className="space-y-6 text-sm">
+                  <p className="text-tx2">tuki es una app para escuchar música sincronizada con tus panas: cada quien desde su PC, como si estuvieran en la misma sala.</p>
+                  <div>
+                    <div className="font-semibold mb-2">Creadores</div>
+                    <ul className="space-y-2">
+                      {[["Pandemia", 330], ["Shoso", 200]].map(([n, h]) => (
+                        <li key={n} className="flex items-center gap-3 p-3 rounded-2xl bg-ink border border-line">
+                          <span className="w-10 h-10 rounded-full shrink-0" style={art(h)} />
+                          <span><span className="block font-semibold">{n}</span><span className="block text-mut">Cocreador de tuki.</span></span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <div className="font-semibold mb-1">Soporte</div>
+                    <p className="text-mut mb-3">¿Tienes una crítica o un cambio que te gustaría ver? Escríbenos.</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-4 py-2.5 rounded-xl bg-ink border border-line">{SUPPORT_MAIL}</span>
+                      <a href={`mailto:${SUPPORT_MAIL}?subject=Sugerencias%20para%20tuki`} className="px-4 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Escribir</a>
+                      <button onClick={() => { try { navigator.clipboard.writeText(SUPPORT_MAIL); } catch (e) {} say("Correo copiado"); }} className="px-4 py-2.5 rounded-xl border border-line hover:bg-surf2 transition-colors">Copiar</button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-mut2">Versión {APP_VERSION}</p>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -387,40 +980,40 @@ function App() {
       {/* Crear sala */}
       {modal === "sala" && !room && (
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
-          <form onSubmit={createRoom} className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-[#1d1a2b] border border-[#2c2840] p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Crear sala">
+          <form onSubmit={createRoom} className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-surf border border-line p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Crear sala">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold">Crear sala</h2>
               <button type="button" onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
-            <label className="block text-sm text-[#b4acd0] mb-1" htmlFor="rn">Nombre de la sala</label>
-            <input id="rn" autoFocus value={rName} maxLength={24} onChange={e => { setRName(e.target.value); setRErr(""); }} placeholder="Noche de panas" className="w-full mb-4 bg-[#12101a] border border-[#2c2840] focus:border-[#9d8cff] rounded-xl px-4 py-2.5 outline-none placeholder:text-[#7d7696]" />
+            <label className="block text-sm text-tx3 mb-1" htmlFor="rn">Nombre de la sala</label>
+            <input id="rn" autoFocus value={rName} maxLength={24} onChange={e => { setRName(e.target.value); setRErr(""); }} placeholder="Noche de panas" className="w-full mb-4 bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2" />
             <div className="grid grid-cols-2 gap-2 mb-2">
               {[[false, "Pública"], [true, "Privada"]].map(([v, l]) => (
-                <button type="button" key={l} onClick={() => setRPriv(v)} aria-pressed={rPriv === v} className={`py-2.5 rounded-xl border transition-colors ${rPriv === v ? "bg-[#9d8cff] text-[#15121f] border-transparent font-semibold" : "border-[#2c2840] bg-[#12101a] text-[#d9d3ea] hover:bg-[#262238]"}`}>{l}</button>
+                <button type="button" key={l} onClick={() => setRPriv(v)} aria-pressed={rPriv === v} className={`py-2.5 rounded-xl border transition-colors ${rPriv === v ? "bg-acc text-onacc border-transparent font-semibold" : "border-line bg-ink text-tx2 hover:bg-surf2"}`}>{l}</button>
               ))}
             </div>
-            <p className="text-xs text-[#9a93b3] mb-5">{rPriv ? "Solo tus amigos la ven y tienen que solicitar entrar. Tú decides si los aceptas." : "Solo tus amigos la ven y pueden unirse directamente."}</p>
+            <p className="text-xs text-mut mb-5">{rPriv ? "Solo tus amigos la ven y tienen que solicitar entrar. Tú decides si los aceptas." : "Solo tus amigos la ven y pueden unirse directamente."}</p>
             <div className="flex items-baseline justify-between mb-2">
-              <span className="text-sm text-[#b4acd0]">Invitar amigos conectados</span>
-              <span className="text-xs text-[#9a93b3] tabular-nums">{1 + rInv.length}/6 personas</span>
+              <span className="text-sm text-tx3">Invitar amigos conectados</span>
+              <span className="text-xs text-mut tabular-nums">{1 + rInv.length}/6 personas</span>
             </div>
             <ul className="space-y-1 mb-3">
               {friends.map(f => {
                 const k = fKey(f), sel = rInv.includes(k), dis = !f.on || (!sel && rInv.length >= 5);
                 return (
                   <li key={k}>
-                    <button type="button" disabled={dis} onClick={() => toggleInv(k)} aria-pressed={sel} className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${sel ? "bg-[#262238]" : "hover:bg-[#262238]"} disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}>
+                    <button type="button" disabled={dis} onClick={() => toggleInv(k)} aria-pressed={sel} className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${sel ? "bg-surf2" : "hover:bg-surf2"} disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}>
                       <span className="w-9 h-9 rounded-full shrink-0" style={art(f.h)} />
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-[#9a93b3]">#{f.id}</span></span><span className={`block text-xs ${f.on ? "text-[#7be0a8]" : "text-[#9a93b3]"}`}>{f.on ? "Conectado" : "Desconectado"}</span></span>
-                      <span className={`w-5 h-5 rounded-md border grid place-items-center ${sel ? "bg-[#9d8cff] border-transparent text-[#15121f]" : "border-[#3a3556]"}`}>{sel && <Ic d="M5 12l5 5L20 7" s={14} />}</span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${f.on ? "text-ok" : "text-mut"}`}>{f.on ? "Conectado" : "Desconectado"}</span></span>
+                      <span className={`w-5 h-5 rounded-md border grid place-items-center ${sel ? "bg-acc border-transparent text-onacc" : "border-line2"}`}>{sel && <Ic d="M5 12l5 5L20 7" s={14} />}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <p className="text-xs text-[#9a93b3] mb-2">Cada invitado recibe una solicitud y puede rechazarla. También puedes crear la sala sin invitar a nadie y compartir el enlace.</p>
-            <p className="h-5 text-sm text-[#ff8aa8]">{rErr}</p>
-            <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-[#9d8cff] text-[#15121f] font-semibold hover:bg-[#b0a2ff] transition-colors">Crear sala</button>
+            <p className="text-xs text-mut mb-2">Cada invitado recibe una solicitud y puede rechazarla. También puedes crear la sala sin invitar a nadie y compartir el enlace.</p>
+            <p className="h-5 text-sm text-neg">{rErr}</p>
+            <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear sala</button>
           </form>
         </div>
       )}
@@ -428,17 +1021,17 @@ function App() {
       {/* Mi sala */}
       {modal === "sala" && room && (
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
-          <div className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-[#1d1a2b] border border-[#2c2840] p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Mi sala">
+          <div className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-surf border border-line p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Mi sala">
             <div className="flex items-start justify-between gap-3 mb-1">
               <h2 className="text-xl font-bold truncate">{room.name}</h2>
               <button onClick={() => setModal(null)} className={`${btn} w-9 h-9 shrink-0`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
-            <p className="text-sm text-[#9a93b3] mb-4"><span className="px-2 py-0.5 rounded-full bg-[#262238] text-[#c3b8ff] text-xs font-semibold mr-2">{room.priv ? "Privada" : "Pública"}</span>{room.priv ? "Tus amigos solicitan entrar y tú decides." : "Tus amigos pueden entrar directamente."}</p>
+            <p className="text-sm text-mut mb-4"><span className="px-2 py-0.5 rounded-full bg-surf2 text-acc3 text-xs font-semibold mr-2">{room.priv ? "Privada" : "Pública"}</span>{room.priv ? "Tus amigos solicitan entrar y tú decides." : "Tus amigos pueden entrar directamente."}</p>
 
-            <div className="text-sm text-[#b4acd0] mb-1">Enlace para compartir</div>
+            <div className="text-sm text-tx3 mb-1">Enlace para compartir</div>
             <div className="flex items-center gap-2 mb-5">
-              <div className="flex-1 min-w-0 truncate bg-[#12101a] border border-[#2c2840] rounded-xl px-4 py-2.5 text-sm">https://{room.url}</div>
-              <button onClick={copyUrl} className="px-4 py-2.5 rounded-xl bg-[#9d8cff] text-[#15121f] text-sm font-semibold hover:bg-[#b0a2ff]">Copiar</button>
+              <div className="flex-1 min-w-0 truncate bg-ink border border-line rounded-xl px-4 py-2.5 text-sm">https://{room.url}</div>
+              <button onClick={copyUrl} className="px-4 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Copiar</button>
             </div>
 
             {room.requests.length > 0 && (
@@ -446,24 +1039,24 @@ function App() {
                 <div className="text-sm font-semibold mb-2">Solicitudes para unirse</div>
                 <ul className="space-y-1">
                   {room.requests.map(p => (
-                    <li key={fKey(p)} className="flex items-center gap-3 p-2 rounded-xl bg-[#262238]">
+                    <li key={fKey(p)} className="flex items-center gap-3 p-2 rounded-xl bg-surf2">
                       <span className="w-9 h-9 rounded-full shrink-0" style={art(p.h)} />
-                      <span className="flex-1 min-w-0 truncate text-sm">{p.name} <span className="text-[#9a93b3]">#{p.id}</span></span>
-                      <button onClick={() => resolveReq(p, false)} className="px-3 py-1.5 rounded-lg text-sm text-[#b4acd0] hover:bg-white/5">Rechazar</button>
-                      <button onClick={() => resolveReq(p, true)} className="px-3 py-1.5 rounded-lg text-sm bg-[#9d8cff] text-[#15121f] font-semibold hover:bg-[#b0a2ff]">Aceptar</button>
+                      <span className="flex-1 min-w-0 truncate text-sm">{p.name} <span className="text-mut">#{p.id}</span></span>
+                      <button onClick={() => resolveReq(p, false)} className="px-3 py-1.5 rounded-lg text-sm text-tx3 hover:bg-hov/5">Rechazar</button>
+                      <button onClick={() => resolveReq(p, true)} className="px-3 py-1.5 rounded-lg text-sm bg-acc text-onacc font-semibold hover:bg-acc2">Aceptar</button>
                     </li>
                   ))}
                 </ul>
               </div>
             )}
 
-            <div className="flex items-baseline justify-between mb-2"><span className="text-sm font-semibold">En la sala</span><span className="text-xs text-[#9a93b3] tabular-nums">{room.members.length}/6</span></div>
+            <div className="flex items-baseline justify-between mb-2"><span className="text-sm font-semibold">En la sala</span><span className="text-xs text-mut tabular-nums">{room.members.length}/6</span></div>
             <ul className="space-y-1 mb-5">
               {room.members.map(m => (
                 <li key={m.name + (m.id || "")} className="flex items-center gap-3 p-2 rounded-xl">
                   <span className="w-9 h-9 rounded-full shrink-0" style={art(m.h)} />
-                  <span className="flex-1 min-w-0 truncate text-sm">{m.name}{m.id && <span className="text-[#9a93b3]"> #{m.id}</span>}</span>
-                  {m.host && <span className="text-xs text-[#9a93b3]">Anfitrión</span>}
+                  <span className="flex-1 min-w-0 truncate text-sm">{m.name}{m.id && <span className="text-mut"> #{m.id}</span>}</span>
+                  {m.host && <span className="text-xs text-mut">Anfitrión</span>}
                 </li>
               ))}
             </ul>
@@ -475,16 +1068,16 @@ function App() {
                   {room.invites.map(f => (
                     <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl">
                       <span className="w-9 h-9 rounded-full shrink-0" style={art(f.h)} />
-                      <span className="flex-1 min-w-0 truncate text-sm">{f.name} <span className="text-[#9a93b3]">#{f.id}</span></span>
-                      <span className={`text-xs ${f.status === "joined" ? "text-[#7be0a8]" : f.status === "declined" ? "text-[#ff8aa8]" : "text-[#9a93b3]"}`}>{f.status === "joined" ? "Aceptó" : f.status === "declined" ? "Rechazó" : "Esperando respuesta"}</span>
+                      <span className="flex-1 min-w-0 truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span>
+                      <span className={`text-xs ${f.status === "joined" ? "text-ok" : f.status === "declined" ? "text-neg" : "text-mut"}`}>{f.status === "joined" ? "Aceptó" : f.status === "declined" ? "Rechazó" : "Esperando respuesta"}</span>
                     </li>
                   ))}
                 </ul>
               </div>
             )}
 
-            <button onClick={tryJoin} className="w-full py-2.5 rounded-xl border border-dashed border-[#3a3556] text-sm text-[#c9c1e6] hover:border-[#9d8cff] hover:text-white transition-colors">Probar: un amigo abre el enlace</button>
-            <button onClick={closeRoom} className="mt-2 w-full py-2.5 rounded-xl text-sm text-[#ff8aa8] hover:bg-white/5 transition-colors">Cerrar sala</button>
+            <button onClick={tryJoin} className="w-full py-2.5 rounded-xl border border-dashed border-line2 text-sm text-tx3 hover:border-acc hover:text-hi transition-colors">Probar: un amigo abre el enlace</button>
+            <button onClick={closeRoom} className="mt-2 w-full py-2.5 rounded-xl text-sm text-neg hover:bg-hov/5 transition-colors">Cerrar sala</button>
           </div>
         </div>
       )}
@@ -492,23 +1085,23 @@ function App() {
       {/* Amigos */}
       {modal === "amigos" && (
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
-          <div className="w-full max-w-md max-h-[80vh] flex flex-col rounded-3xl bg-[#1d1a2b] border border-[#2c2840] p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Amigos">
+          <div className="w-full max-w-md max-h-[80vh] flex flex-col rounded-3xl bg-surf border border-line p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Amigos">
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xl font-bold">Amigos <span className="text-sm font-normal text-[#9a93b3]">{friends.length}</span></h2>
+              <h2 className="text-xl font-bold">Amigos <span className="text-sm font-normal text-mut">{friends.length}</span></h2>
               <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
             <ul className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2 space-y-1">
               {friends.map(f => (
-                <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl hover:bg-[#262238]">
+                <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
                   <span className="w-10 h-10 rounded-full shrink-0" style={art(f.h)} />
-                  <span className="min-w-0 flex-1 truncate">{f.name} <span className="text-sm text-[#9a93b3]">#{f.id}</span></span>
-                  <button onClick={() => setDm(f)} className="w-9 h-9 grid place-items-center rounded-full text-[#9a93b3] hover:text-[#c3b8ff] hover:bg-white/5" aria-label={`Chat privado con ${f.name}`} title="Chat privado"><Ic d={P.chat} s={17} /></button>
-                  <button onClick={() => setDelF(f)} className="w-9 h-9 grid place-items-center rounded-full text-[#9a93b3] hover:text-[#ff8aa8] hover:bg-white/5" aria-label={`Eliminar a ${f.name}`} title="Eliminar amigo"><Ic d={P.x} s={17} /></button>
+                  <span className="min-w-0 flex-1 truncate">{f.name} <span className="text-sm text-mut">#{f.id}</span></span>
+                  <button onClick={() => setDm(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-acc3 hover:bg-hov/5" aria-label={`Chat privado con ${f.name}`} title="Chat privado"><Ic d={P.chat} s={17} /></button>
+                  <button onClick={() => setDelF(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Eliminar a ${f.name}`} title="Eliminar amigo"><Ic d={P.x} s={17} /></button>
                 </li>
               ))}
-              {friends.length === 0 && <li className="text-sm text-[#9a93b3] px-2 py-8 text-center">Aún no tienes amigos. Agrega a alguien con su nombre e ID.</li>}
+              {friends.length === 0 && <li className="text-sm text-mut px-2 py-8 text-center">Aún no tienes amigos. Agrega a alguien con su nombre e ID.</li>}
             </ul>
-            <button onClick={() => setAddOpen(true)} className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-[#9d8cff] text-[#15121f] font-semibold hover:bg-[#b0a2ff] transition-colors"><Ic d="M12 5v14M5 12h14" s={18} />Agregar amigo</button>
+            <button onClick={() => setAddOpen(true)} className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors"><Ic d="M12 5v14M5 12h14" s={18} />Agregar amigo</button>
           </div>
         </div>
       )}
@@ -516,20 +1109,20 @@ function App() {
       {/* Agregar amigo */}
       {modal === "amigos" && addOpen && (
         <div className="fixed inset-0 z-[65] grid place-items-center bg-black/50 p-4" onClick={closeAdd}>
-          <form onSubmit={addFriend} className="w-full max-w-xs rounded-3xl bg-[#262238] border border-[#3a3556] p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()}>
+          <form onSubmit={addFriend} className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()}>
             <h3 className="font-bold text-lg mb-4">Agregar amigo</h3>
-            <label className="block text-sm text-[#b4acd0] mb-1" htmlFor="fn">Nombre de usuario</label>
-            <input id="fn" autoFocus value={fName} onChange={e => { setFName(e.target.value.slice(0, 16)); setFErr(""); }} placeholder="shoso" className="w-full mb-3 bg-[#12101a] border border-[#2c2840] focus:border-[#9d8cff] rounded-xl px-4 py-2.5 outline-none placeholder:text-[#7d7696]" />
-            <label className="block text-sm text-[#b4acd0] mb-1" htmlFor="fi">ID <span className="text-[#7d7696]">(hasta 4 letras o números)</span></label>
-            <div className="flex items-center gap-2 bg-[#12101a] border border-[#2c2840] focus-within:border-[#9d8cff] rounded-xl px-4 py-2.5">
-              <span className="text-[#9a93b3]">#</span>
-              <input id="fi" value={fId} maxLength={4} onChange={e => { setFId(e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase()); setFErr(""); }} placeholder="7W7" className="w-full bg-transparent outline-none placeholder:text-[#7d7696] tracking-wider" />
-              <span className="text-xs text-[#7d7696] tabular-nums">{fId.length}/4</span>
+            <label className="block text-sm text-tx3 mb-1" htmlFor="fn">Nombre de usuario</label>
+            <input id="fn" autoFocus value={fName} onChange={e => { setFName(e.target.value.slice(0, 16)); setFErr(""); }} placeholder="shoso" className="w-full mb-3 bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2" />
+            <label className="block text-sm text-tx3 mb-1" htmlFor="fi">ID <span className="text-mut2">(hasta 4 letras o números)</span></label>
+            <div className="flex items-center gap-2 bg-ink border border-line focus-within:border-acc rounded-xl px-4 py-2.5">
+              <span className="text-mut">#</span>
+              <input id="fi" value={fId} maxLength={4} onChange={e => { setFId(e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase()); setFErr(""); }} placeholder="7W7" className="w-full bg-transparent outline-none placeholder:text-mut2 tracking-wider" />
+              <span className="text-xs text-mut2 tabular-nums">{fId.length}/4</span>
             </div>
-            <p className="h-5 mt-2 text-sm text-[#ff8aa8]">{fErr}</p>
+            <p className="h-5 mt-2 text-sm text-neg">{fErr}</p>
             <div className="flex gap-2 mt-2">
-              <button type="button" onClick={closeAdd} className="flex-1 py-2.5 rounded-xl border border-[#3a3556] hover:bg-white/5">Cancelar</button>
-              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-[#9d8cff] text-[#15121f] font-semibold hover:bg-[#b0a2ff]">Agregar</button>
+              <button type="button" onClick={closeAdd} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Agregar</button>
             </div>
           </form>
         </div>
@@ -538,19 +1131,19 @@ function App() {
       {/* Chat privado */}
       {modal === "amigos" && dm && (
         <div className="fixed inset-0 z-[65] grid place-items-center bg-black/50 p-4" onClick={() => setDm(null)}>
-          <div className="w-full max-w-sm rounded-3xl bg-[#262238] border border-[#3a3556] overflow-hidden shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-label={`Chat privado con ${dm.name}`}>
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-[#3a3556]">
+          <div className="w-full max-w-sm rounded-3xl bg-surf2 border border-line2 overflow-hidden shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-label={`Chat privado con ${dm.name}`}>
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-line2">
               <span className="w-8 h-8 rounded-full" style={art(dm.h)} />
-              <span className="flex-1 font-semibold truncate">{dm.name} <span className="text-sm font-normal text-[#9a93b3]">#{dm.id}</span></span>
+              <span className="flex-1 font-semibold truncate">{dm.name} <span className="text-sm font-normal text-mut">#{dm.id}</span></span>
               <button onClick={() => setDm(null)} className={`${btn} w-8 h-8`} aria-label="Cerrar chat privado"><Ic d={P.x} s={18} /></button>
             </div>
             <div ref={dmEnd} className="h-64 overflow-y-auto px-4 py-3 space-y-2 text-sm">
-              {(dms[fKey(dm)] || []).map((m, i, arr) => <React.Fragment key={i}>{(i === 0 || m.day !== arr[i - 1].day) && m.day && <div className="text-center text-xs text-[#7d7696] py-1">{m.day}</div>}<div><span className={`font-semibold ${m.who === "Tú" ? "text-[#c3b8ff]" : "text-[#ff9cc4]"}`}>{m.who}</span> <span className="text-[#d9d3ea]">{m.text}</span> {m.t && <span className="text-xs text-[#7d7696] ml-1">{m.t}</span>}</div></React.Fragment>)}
-              {!(dms[fKey(dm)] || []).length && <div className="text-[#9a93b3] text-center pt-16">Aquí empieza tu chat con {dm.name}.</div>}
+              {(dms[fKey(dm)] || []).map((m, i, arr) => <React.Fragment key={i}>{(i === 0 || m.day !== arr[i - 1].day) && m.day && <div className="text-center text-xs text-mut2 py-1">{m.day}</div>}<div><span className={`font-semibold ${m.who === "Tú" ? "text-acc3" : "text-nick"}`}>{m.who}</span> <span className="text-tx2">{m.text}</span> {m.t && <span className="text-xs text-mut2 ml-1">{m.t}</span>}</div></React.Fragment>)}
+              {!(dms[fKey(dm)] || []).length && <div className="text-mut text-center pt-16">Aquí empieza tu chat con {dm.name}.</div>}
             </div>
-            <form onSubmit={sendDm} className="flex items-center gap-2 p-2 border-t border-[#3a3556]">
-              <input autoFocus value={dmDraft} onChange={e => setDmDraft(e.target.value)} placeholder={`Escríbele a ${dm.name}`} className="flex-1 bg-[#12101a] rounded-full px-4 py-2 text-sm outline-none placeholder:text-[#7d7696]" />
-              <button className={`${btn} w-9 h-9 bg-[#9d8cff] text-[#15121f]`} aria-label="Enviar"><Ic d={P.send} s={16} /></button>
+            <form onSubmit={sendDm} className="flex items-center gap-2 p-2 border-t border-line2">
+              <input autoFocus value={dmDraft} onChange={e => setDmDraft(e.target.value)} placeholder={`Escríbele a ${dm.name}`} className="flex-1 bg-ink rounded-full px-4 py-2 text-sm outline-none placeholder:text-mut2" />
+              <button className={`${btn} w-9 h-9 bg-acc text-onacc`} aria-label="Enviar"><Ic d={P.send} s={16} /></button>
             </form>
           </div>
         </div>
@@ -559,18 +1152,18 @@ function App() {
       {/* Confirmar eliminación */}
       {modal === "amigos" && delF && (
         <div className="fixed inset-0 z-[66] grid place-items-center bg-black/60 p-4" onClick={() => setDelF(null)}>
-          <div className="w-full max-w-xs rounded-3xl bg-[#262238] border border-[#3a3556] p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="alertdialog" aria-label="Confirmar eliminación">
+          <div className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="alertdialog" aria-label="Confirmar eliminación">
             <h3 className="font-bold text-lg">¿Eliminar amigo?</h3>
-            <p className="mt-2 text-sm text-[#b4acd0]">Vas a eliminar a <span className="text-white font-semibold">{delF.name} #{delF.id}</span> de tus amigos. Para volver a tenerlo, tendrás que agregarlo con su nombre e ID.</p>
+            <p className="mt-2 text-sm text-tx3">Vas a eliminar a <span className="text-hi font-semibold">{delF.name} #{delF.id}</span> de tus amigos. Para volver a tenerlo, tendrás que agregarlo con su nombre e ID.</p>
             <div className="flex gap-2 mt-5">
-              <button autoFocus onClick={() => setDelF(null)} className="flex-1 py-2.5 rounded-xl border border-[#3a3556] hover:bg-white/5">Cancelar</button>
-              <button onClick={() => { removeFriend(delF); setDelF(null); }} className="flex-1 py-2.5 rounded-xl bg-[#ff6b8e] text-[#2a0f18] font-semibold hover:bg-[#ff8aa8]">Eliminar</button>
+              <button autoFocus onClick={() => setDelF(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
+              <button onClick={() => { removeFriend(delF); setDelF(null); }} className="flex-1 py-2.5 rounded-xl bg-negb text-onneg font-semibold hover:bg-neg">Eliminar</button>
             </div>
           </div>
         </div>
       )}
 
-      {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-white text-[#15121f] text-sm font-semibold shadow-xl">{toast}</div>}
+      {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
   );
 }
