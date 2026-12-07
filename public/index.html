@@ -89,6 +89,11 @@ const NO_SB = "Falta conectar la base de datos. Revisa SUPABASE_URL y SUPABASE_A
 const toAcct = (p, u) => ({ uid: p.id, email: u.email || "", name: p.name, id: p.tag, h: p.hue, photo: p.photo, nameAt: p.name_changed_at ? new Date(p.name_changed_at).getTime() : 0, hasPw: ((u.app_metadata || {}).providers || []).includes("email") });
 const authErr = (e) => {
   const m = ((e && e.message) || "").toLowerCase();
+  try { console.error("[auth error]", e && e.status, e && e.code, e && e.message, e); } catch (x) {}
+  if (m.includes("not authorized") || (e && e.code === "email_address_not_authorized")) return "Supabase solo envía correos a miembros de tu equipo. Configura un SMTP propio (Auth → SMTP Settings)";
+  if (m.includes("database error")) return "Error de base de datos al crear el perfil (revisa el trigger de auth.users en Supabase → Logs)";
+  if (m.includes("signups not allowed") || m.includes("signup is disabled") || m.includes("signups are disabled") || (e && e.code === "signup_disabled") || (e && e.code === "email_provider_disabled")) return "El registro con correo está desactivado en Supabase (Auth → Providers → Email)";
+  if (m.includes("error sending") || m.includes("sending confirmation")) return "Supabase no pudo enviar el correo de confirmación. Revisa el SMTP";
   if (m.includes("invalid login")) return "Correo o contraseña incorrectos";
   if (m.includes("not confirmed")) return "Primero confirma tu correo: te enviamos un enlace";
   if (m.includes("already registered")) return "Ya existe una cuenta con ese correo";
@@ -96,7 +101,7 @@ const authErr = (e) => {
   if (m.includes("password") && (m.includes("least") || m.includes("weak"))) return "La contraseña es demasiado débil";
   if (m.includes("same password") || m.includes("different from the old")) return "La nueva contraseña debe ser distinta a la actual";
   if (m.includes("fetch") || m.includes("network")) return "Sin conexión. Revisa tu internet";
-  return "No se pudo completar. Inténtalo de nuevo";
+  return "No se pudo completar" + (e && e.message ? " (" + e.message + ")" : "") + ". Inténtalo de nuevo";
 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
