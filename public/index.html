@@ -147,7 +147,7 @@ const isoDur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(i
 const decodeHtml = (t) => { const e = document.createElement("textarea"); e.innerHTML = t || ""; return e.value; };
 const hueOf = (id) => { let n = 0; for (const c of String(id)) n = (n * 31 + c.charCodeAt(0)) % 360; return n; };
 // Crea tu client_id gratis en https://devportal.jamendo.com y pégalo aquí
-const JAMENDO_CLIENT_ID = "c48367b7";
+const JAMENDO_CLIENT_ID = "PON_AQUI_TU_CLIENT_ID";
 const idb = (m, fn) => new Promise((res, rej) => { const o = indexedDB.open("tuki-offline", 1); o.onupgradeneeded = () => o.result.createObjectStore("audio"); o.onerror = () => rej(o.error); o.onsuccess = () => { const t = o.result.transaction("audio", m), r = fn(t.objectStore("audio")); t.oncomplete = () => res(r.result); t.onerror = () => rej(t.error); }; });
 const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb("readonly", x => x.get(k)), idbDel = (k) => idb("readwrite", x => x.delete(k));
 const REG = ls("tuki.reg", {});
@@ -267,6 +267,7 @@ function App() {
   const [dmDraft, setDmDraft] = useState("");
   const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [netOn, setNetOn] = useState(navigator.onLine), [jmQ, setJmQ] = useState(""), [jmRes, setJmRes] = useState(null), [jmBusy, setJmBusy] = useState(false), [dlBusy, setDlBusy] = useState({}), [installEv, setInstallEv] = useState(null);
   const [delF, setDelF] = useState(null);
+  const [fTab, setFTab] = useState("amigos"), [reqIn, setReqIn] = useState([]), [reqOut, setReqOut] = useState([]), [reqBusy, setReqBusy] = useState(null);
   const dmEnd = useRef(null);
   const [room, setRoom] = useState(null);
   const [rName, setRName] = useState("");
@@ -639,9 +640,23 @@ function App() {
     e.preventDefault();
     const n = fName.trim(), i = fId.trim().toUpperCase();
     if (!n || !i) { setFErr("Escribe un nombre de usuario y un ID"); return; }
-    const { error } = await sb.rpc("add_friend", { p_name: n, p_tag: i });
-    if (error) { setFErr(error.message); return; }
-    await loadFriends(); closeAdd(); say(`${n} #${i} agregado`);
+    const { data, error } = await sb.rpc("send_friend_request", { p_name: n, p_tag: i });
+    if (error) { setFErr(/function|schema cache/i.test(error.message || "") ? "Falta ejecutar el SQL de solicitudes en Supabase" : error.message); return; }
+    if (data === "accepted") { await Promise.all([loadFriends(), loadRequests()]); closeAdd(); say(`Ahora eres amigo de ${n} #${i}`); return; }
+    await loadRequests(); closeAdd(); setFTab("solicitudes"); say(`Solicitud enviada a ${n} #${i}`);
+  };
+  const respondRequest = async (r, ok) => {
+    if (reqBusy) return; setReqBusy(r.id); if (ok) acceptingRef.current = true;
+    const { error } = await sb.rpc("respond_friend_request", { p_request: r.id, p_accept: ok });
+    acceptingRef.current = false; setReqBusy(null);
+    if (error) { say(error.message); loadRequests(); return; }
+    setReqIn(l => l.filter(x => x.id !== r.id));
+    if (ok) { await loadFriends(); say(`Ahora eres amigo de ${r.name}`); } else say("Solicitud rechazada");
+  };
+  const cancelRequest = async (r) => {
+    const { error } = await sb.rpc("cancel_friend_request", { p_request: r.id });
+    if (error) { say("No se pudo cancelar"); return; }
+    setReqOut(l => l.filter(x => x.id !== r.id)); say("Solicitud cancelada");
   };
   const removeFriend = async (f) => {
     const { error } = await sb.rpc("remove_friend", { p_friend: f.uid });
@@ -692,7 +707,7 @@ function App() {
   // ===== SOCIAL (Supabase): amigos, chat privado, salas e invitaciones =====
   const uid = acct && acct.uid;
   const roomRow = useRef(null);
-  const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null), seenInv = useRef(null), locAud = useRef(null), locUrl = useRef(null);
+  const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null), seenInv = useRef(null), seenReq = useRef(null), acceptingRef = useRef(false), friendsLoaded = useRef(false), locAud = useRef(null), locUrl = useRef(null);
   nfRef.current = nf; dmRef.current = dm; friendsRef.current = friends; membersRef.current = room ? room.members : []; chatRef.current = chat && chatTab === "sala";
   const ts = (m) => new Date(m.created_at).getTime();
   const unreadOf = (fu) => (dms[fu] || []).filter(m => m.sender_id !== uid && ts(m) > (reads[fu] || 0)).length;
@@ -710,7 +725,21 @@ function App() {
   const dmList = (f) => (dms[f.uid] || []).map(m => ({ who: m.sender_id === uid ? "Tú" : f.name, text: m.text, day: fmtD(m.created_at), t: fmtT(m.created_at) }));
   const loadFriends = async () => {
     const { data } = await sb.from("friendships").select("friend:profiles!friendships_friend_id_fkey(id,name,tag,hue,photo)").eq("user_id", uid);
-    setFriends((data || []).filter(r => r.friend).map(r => ({ uid: r.friend.id, name: r.friend.name, id: r.friend.tag, h: r.friend.hue, photo: r.friend.photo, on: false })));
+    const l = (data || []).filter(r => r.friend).map(r => ({ uid: r.friend.id, name: r.friend.name, id: r.friend.tag, h: r.friend.hue, photo: r.friend.photo, on: false }));
+    if (friendsLoaded.current && !acceptingRef.current) { const nw = l.filter(f => !friendsRef.current.some(x => x.uid === f.uid)); if (nw.length) { ping(); say(`${nw[0].name} aceptó tu solicitud, ¡ya son amigos!`); } }
+    friendsLoaded.current = true; setFriends(l);
+  };
+  const loadRequests = async () => {
+    const { data, error } = await sb.rpc("get_friend_requests");
+    if (error || !data) return;
+    const inc = (data.incoming || []).map(x => ({ id: x.id, uid: x.uid, name: x.name, tag: x.tag, hue: x.hue, photo: x.photo }));
+    const out = (data.outgoing || []).map(x => ({ id: x.id, uid: x.uid, name: x.name, tag: x.tag, hue: x.hue, photo: x.photo }));
+    const fresh = seenReq.current ? inc.filter(x => !seenReq.current.has(x.id)) : [];
+    seenReq.current = new Set(inc.map(x => x.id)); setReqIn(inc); setReqOut(out);
+    if (fresh.length) {
+      ping(); say(`${fresh[0].name} quiere ser tu amigo`);
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(`${fresh[0].name} #${fresh[0].tag}`, { body: "Te envió una solicitud de amistad en Tuki", tag: "req-" + fresh[0].id }); } catch (e) {} }
+    }
   };
   const loadInvites = async () => {
     const { data } = await sb.from("room_invites").select("id,room:rooms(id,name),from:profiles!room_invites_from_id_fkey(name,tag,hue,photo)").eq("to_id", uid).eq("status", "pending");
@@ -723,7 +752,7 @@ function App() {
     }
   };
   // Aviso instantáneo por Broadcast al buzón del invitado; la invitación real siempre se lee de la base de datos
-  const notifyInvite = (to) => { try { const c = sb.channel("inbox-" + to); c.subscribe(s => { if (s === "SUBSCRIBED") c.send({ type: "broadcast", event: "invite", payload: {} }).finally(() => setTimeout(() => sb.removeChannel(c), 800)); }); } catch (e) {} };
+  const notifyInvite = (to, ev) => { try { const c = sb.channel("inbox-" + to); c.subscribe(s => { if (s === "SUBSCRIBED") c.send({ type: "broadcast", event: ev || "invite", payload: {} }).finally(() => setTimeout(() => sb.removeChannel(c), 800)); }); } catch (e) {} };
   const inviteFriend = async (f) => {
     if (!roomRow.current || !room) return;
     if (room.members.length + room.invites.filter(x => x.status === "pending").length >= 6) { say("La sala está llena (6/6)"); return; }
@@ -786,7 +815,7 @@ function App() {
   }, [queue, idx, playing]);
   useEffect(() => {
     if (!sb || !uid) return;
-    loadFriends(); loadInvites();
+    loadFriends(); loadInvites(); loadRequests();
     const jc = localStorage.getItem("tuki.join");
     if (jc) { localStorage.removeItem("tuki.join"); joinByCode(jc); }
     sb.from("dm_messages").select("*").or(`sender_id.eq.${uid},receiver_id.eq.${uid}`).order("created_at", { ascending: false }).limit(500).then(({ data }) => {
@@ -796,6 +825,9 @@ function App() {
     const ch = sb.channel("tuki-" + uid)
       .on("postgres_changes", { event: "*", schema: "public", table: "friendships", filter: `user_id=eq.${uid}` }, loadFriends)
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "friendships" }, loadFriends)
+      .on("postgres_changes", { event: "*", schema: "public", table: "friend_requests", filter: `to_id=eq.${uid}` }, () => loadRequests())
+      .on("postgres_changes", { event: "*", schema: "public", table: "friend_requests", filter: `from_id=eq.${uid}` }, () => loadRequests())
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "friend_requests" }, () => loadRequests())
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages", filter: `receiver_id=eq.${uid}` }, ({ new: m }) => {
         setDms(d => (d[m.sender_id] || []).some(x => x.id === m.id) ? d : { ...d, [m.sender_id]: [...(d[m.sender_id] || []), m] });
         const f = friendsRef.current.find(x => x.uid === m.sender_id), viewing = dmRef.current && dmRef.current.uid === m.sender_id && !document.hidden;
@@ -815,7 +847,7 @@ function App() {
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "room_state" }, ({ new: st }) => { if (st && st.room_id && roomRow.current && st.room_id === roomRow.current.id && st.updated_by !== uid && !bcRef.current) applyRef.current(st); })
       .subscribe();
-    const inbox = sb.channel("inbox-" + uid).on("broadcast", { event: "invite" }, () => loadInvites()).subscribe();
+    const inbox = sb.channel("inbox-" + uid).on("broadcast", { event: "invite" }, () => loadInvites()).on("broadcast", { event: "friend_req" }, () => loadRequests()).subscribe();
     return () => { sb.removeChannel(ch); sb.removeChannel(inbox); };
   }, [uid]);
 
@@ -893,8 +925,8 @@ function App() {
   }, [iAmHost]);
   const artists = [...new Set(CATALOG.map(c => c.a))];
   const hres = CATALOG.filter(c => (!hArt || c.a === hArt) && (c.t + " " + c.a).toLowerCase().includes(hq.trim().toLowerCase()));
-  const navBtn = ([l, ic, fn]) => (
-    <button key={l} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); fn(); }} className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left hover:bg-surf2 transition-colors"><Ic d={ic} className="text-acc" />{l}</button>
+  const navBtn = ([l, ic, fn, bd]) => (
+    <button key={l} tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); fn(); }} className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left hover:bg-surf2 transition-colors"><Ic d={ic} className="text-acc" />{l}{bd > 0 && <Badge n={bd} cls="ml-auto" />}</button>
   );
   const btn = "grid place-items-center rounded-full transition-colors hover:bg-hov/10 text-tx2";
 
@@ -904,7 +936,7 @@ function App() {
 
       {/* Barra superior */}
       <header className="flex items-center gap-3 px-4 pt-4 pb-2 z-20">
-        <button onClick={() => setMenu(true)} className={`${btn} relative w-11 h-11 bg-surf border border-line`} aria-label={dmUnread ? `Abrir menú, ${dmUnread} mensajes sin leer` : "Abrir menú"}><Ic d={P.menu} />{dmUnread > 0 && <Badge n={dmUnread} cls="absolute -top-1.5 -right-1.5 ring-2 ring-ink" />}</button>
+        <button onClick={() => setMenu(true)} className={`${btn} relative w-11 h-11 bg-surf border border-line`} aria-label={dmUnread + reqIn.length ? `Abrir menú, ${dmUnread + reqIn.length} avisos sin leer` : "Abrir menú"}><Ic d={P.menu} />{dmUnread + reqIn.length > 0 && <Badge n={dmUnread + reqIn.length} cls="absolute -top-1.5 -right-1.5 ring-2 ring-ink" />}</button>
         <button onClick={() => setMode("start")} className="font-extrabold tracking-tight text-lg rounded-lg px-1 hover:text-acc3 transition-colors" aria-label="Ir al inicio">tuki</button>
         {room && (
           <button onClick={() => setModal("sala")} className="ml-1 flex items-center gap-2 px-3 h-9 rounded-full bg-surf border border-line text-sm hover:bg-surf2 transition-colors max-w-[50vw]" aria-label="Abrir mi sala">
@@ -1160,7 +1192,7 @@ function App() {
               {playlists.length === 0 && <li className="px-2 py-3 text-xs text-mut">Aún no tienes playlists. Guarda tu cola desde “Guardar o compartir”.</li>}
             </ul>
           )}
-          {[["Amigos", P.users, () => setModal("amigos")], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
+          {[["Amigos", P.users, () => { setFTab(reqIn.length ? "solicitudes" : "amigos"); setModal("amigos"); }, reqIn.length], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
         </div>
         <div className="absolute bottom-0 left-0 right-0 px-5 text-xs text-mut2" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>tuki v{APP_VERSION}</div>
       </nav>
@@ -1617,6 +1649,37 @@ function App() {
               <h2 className="text-xl font-bold">Amigos <span className="text-sm font-normal text-mut">{friends.length}</span></h2>
               <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
+            <div role="tablist" className="flex gap-1 p-1 mb-3 rounded-xl bg-ink border border-line">
+              {[["amigos", "Amigos", 0], ["solicitudes", "Solicitudes", reqIn.length]].map(([k, l, n]) => (
+                <button key={k} role="tab" aria-selected={fTab === k} onClick={() => setFTab(k)} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold transition-colors ${fTab === k ? "bg-surf2 text-hi" : "text-mut hover:text-tx2"}`}>{l}{n > 0 && <Badge n={n} />}</button>
+              ))}
+            </div>
+            {fTab === "solicitudes" && (
+              <ul className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2 space-y-1">
+                {reqIn.map(r => (
+                  <li key={r.id} className="p-2 rounded-xl bg-surf2/60">
+                    <div className="flex items-center gap-3">
+                      <Av u={{ photo: r.photo, h: r.hue }} cls="w-10 h-10" />
+                      <span className="min-w-0 flex-1"><span className="block truncate">{r.name} <span className="text-sm text-mut">#{r.tag}</span></span><span className="block text-xs text-acc3">Quiere ser tu amigo</span></span>
+                    </div>
+                    <div className="flex gap-2 mt-2">
+                      <button disabled={!!reqBusy} onClick={() => respondRequest(r, false)} className="flex-1 py-2 rounded-xl border border-line2 text-sm text-tx2 hover:bg-hov/5 disabled:opacity-60">Rechazar</button>
+                      <button disabled={!!reqBusy} onClick={() => respondRequest(r, true)} className="flex-[1.4] py-2 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-60">{reqBusy === r.id ? "…" : "Aceptar"}</button>
+                    </div>
+                  </li>
+                ))}
+                {reqIn.length === 0 && <li className="text-sm text-mut px-2 py-8 text-center">No tienes solicitudes pendientes.</li>}
+                {reqOut.length > 0 && <li className="px-2 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-mut2">Enviadas</li>}
+                {reqOut.map(r => (
+                  <li key={r.id} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
+                    <Av u={{ photo: r.photo, h: r.hue }} cls="w-10 h-10" />
+                    <span className="min-w-0 flex-1"><span className="block truncate">{r.name} <span className="text-sm text-mut">#{r.tag}</span></span><span className="block text-xs text-mut2">Esperando respuesta…</span></span>
+                    <button onClick={() => cancelRequest(r)} className="px-3 py-1.5 rounded-lg text-sm border border-line2 text-tx2 hover:bg-hov/5">Cancelar</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {fTab === "amigos" && (
             <ul className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2 space-y-1">
               {friends.map(f => (
                 <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
@@ -1626,9 +1689,10 @@ function App() {
                   <button onClick={() => setDelF(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Eliminar a ${f.name}`} title="Eliminar amigo"><Ic d={P.x} s={17} /></button>
                 </li>
               ))}
-              {friends.length === 0 && <li className="text-sm text-mut px-2 py-8 text-center">Aún no tienes amigos. Agrega a alguien con su nombre e ID.</li>}
+              {friends.length === 0 && <li className="text-sm text-mut px-2 py-8 text-center">Aún no tienes amigos. Envía una solicitud con su nombre e ID.</li>}
             </ul>
-            <button onClick={() => setAddOpen(true)} className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors"><Ic d="M12 5v14M5 12h14" s={18} />Agregar amigo</button>
+            )}
+            <button onClick={() => setAddOpen(true)} className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors"><Ic d="M12 5v14M5 12h14" s={18} />Enviar solicitud</button>
           </div>
         </div>
       )}
@@ -1637,7 +1701,8 @@ function App() {
       {modal === "amigos" && addOpen && (
         <div className="fixed inset-0 z-[65] grid place-items-center bg-black/50 p-4" onClick={closeAdd}>
           <form onSubmit={addFriend} className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()}>
-            <h3 className="font-bold text-lg mb-4">Agregar amigo</h3>
+            <h3 className="font-bold text-lg mb-1">Enviar solicitud de amistad</h3>
+            <p className="text-xs text-mut mb-4">La otra persona tendrá que aceptarla para que sean amigos.</p>
             <label className="block text-sm text-tx3 mb-1" htmlFor="fn">Nombre de usuario</label>
             <input id="fn" autoFocus value={fName} onChange={e => { setFName(e.target.value.slice(0, 16)); setFErr(""); }} placeholder="shoso" className="w-full mb-3 bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2" />
             <label className="block text-sm text-tx3 mb-1" htmlFor="fi">ID <span className="text-mut2">(hasta 4 letras o números)</span></label>
@@ -1649,7 +1714,7 @@ function App() {
             <p className="h-5 mt-2 text-sm text-neg">{fErr}</p>
             <div className="flex gap-2 mt-2">
               <button type="button" onClick={closeAdd} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
-              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Agregar</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Enviar</button>
             </div>
           </form>
         </div>
