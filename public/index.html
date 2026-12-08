@@ -48,7 +48,7 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.5.0";
+const APP_VERSION = "0.7.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 const DL = { apk: "/tuki.apk", win: "/tuki-setup.exe" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
@@ -169,6 +169,38 @@ const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb
 const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
+// Efectos de audio: velocidad (slowed / speed up), reverb y amplificador hasta 500 %
+const FX = { none: { r: 1, wet: 0 }, slow: { r: 0.85, wet: 0 }, fast: { r: 1.25, wet: 0 }, reslow: { r: 0.85, wet: 1 } };
+const makeImpulse = (ctx, sec = 3, decay = 2.6) => { const len = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, len, ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); } return b; };
+const FxPanel = ({ fx, setFx, boost, setBoost, isYt, isLoc, full }) => {
+  const real = isYt || isLoc;
+  const chips = [["slow", "Slowed", "0.85×", false], ["fast", "Speed up", "1.25×", false], ["reslow", "Reverb + Slowed", "0.85× + eco", true]];
+  const note = isYt ? "En YouTube solo cambia la velocidad (el tono no cambia). El reverb y el amplificador no están disponibles."
+    : isLoc && !full ? "Descarga la canción (ícono de descarga) para usar el reverb y el amplificador."
+    : !real ? "Las canciones de ejemplo no tienen efectos." : "";
+  return (
+    <div className="w-full max-w-md rounded-2xl bg-surf/80 border border-line p-3 text-left" role="group" aria-label="Efectos de audio">
+      <div className="flex flex-wrap justify-center gap-2">
+        {chips.map(([k, l, sub, needFull]) => {
+          const off = !real || (needFull && !full), on = fx === k;
+          return (
+            <button key={k} disabled={off} aria-pressed={on} onClick={() => setFx(on ? "none" : k)} title={off ? "No disponible para esta canción" : on ? "Quitar efecto" : l}
+              className={`px-3 py-1.5 rounded-full border text-sm transition-colors ${on ? "bg-acc text-onacc border-acc font-semibold" : "border-line2 text-tx2 hover:bg-surf2"} ${off ? "opacity-40 cursor-not-allowed" : ""}`}>
+              {l}<span className={`ml-1.5 text-[11px] ${on ? "text-onacc/80" : "text-mut"}`}>{sub}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <label htmlFor="amp" className="text-xs text-tx3 shrink-0 w-24">Amplificador</label>
+        <input id="amp" type="range" min="100" max="500" step="25" value={Math.round(boost * 100)} disabled={!full} onChange={e => setBoost(+e.target.value / 100)} style={{ "--p": `${(boost - 1) / 4 * 100}%` }} className="slim flex-1 min-w-0" aria-label="Amplificador de volumen" />
+        <span className={`w-12 text-right text-sm tabular-nums ${boost > 2 ? "text-neg" : "text-tx2"}`}>{Math.round(boost * 100)}%</span>
+      </div>
+      {boost > 1.5 && full && <p className="mt-2 text-xs text-neg">Volumen muy alto: baja el volumen del equipo antes de subirlo y cuida tus oídos y tus bocinas.</p>}
+      {note && <p className="mt-2 text-xs text-mut">{note}</p>}
+    </div>
+  );
+};
 // Playlists: cada una guarda sus canciones completas (así no se pierden aunque cambie el catálogo)
 const SAMPLE_PL = ["Para la terraza", "Cumbias con los panas", "Carretera"];
 const cpSong = (x) => { const o = JSON.parse(JSON.stringify(x)); if (o.src && /^blob:/.test(o.src)) delete o.src; return o; };
@@ -300,6 +332,9 @@ function App() {
   const [playing, setPlaying] = useState(true);
   const [loop, setLoop] = useState(false);
   const [vol, setVol] = useState(70);
+  const [fx, setFx] = useState("none"), [boost, setBoost] = useState(1), [fxFull, setFxFull] = useState(false);
+  const fxRef = useRef("none"), elPlain = useRef(null), fxEng = useRef(null), applyRate = useRef(() => {});
+  fxRef.current = fx;
   const [pos, setPos] = useState(0);
   const [menu, setMenu] = useState(false);
   const [modal, setModal] = useState(null);
@@ -415,7 +450,7 @@ function App() {
 
   const isYt = !!(cur && cur.yt), isLoc = !!(cur && (cur.loc || cur.src));
   const [ytDur, setYtDur] = useState(0);
-  const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null);
+  const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null), seekRef = useRef(null);
   const curDur = cur ? ((isYt && ytDur) ? ytDur : secs(cur.d)) : 0;
   stRef.current = { playing, vol, pos, curId: isYt ? cur.id : null };
   const onEnd = () => {
@@ -425,11 +460,15 @@ function App() {
   };
   endRef.current = onEnd;
   const seekTo = (v) => { setPos(v); if (isYt && ytReady.current && ytRef.current) { try { ytRef.current.seekTo(v, true); } catch (e) {} } pushRoom(v); };
+  seekRef.current = seekTo;
 
   // Canciones del catálogo de ejemplo: progreso simulado
   useEffect(() => {
     if (!playing || !cur || isYt) return;
-    const i = setInterval(() => setPos(p => p + 1), 1000);
+    const i = setInterval(() => {
+      const la = locAud.current, real = !!(la && locUrl.current && cur && locUrl.current.id === cur.id && !la.paused && la.readyState > 1);
+      setPos(p => real ? Math.floor(la.currentTime) : p + 1);   // con audio real se lee el reloj del audio (así slowed / speed up no se desfasan)
+    }, 1000);
     return () => clearInterval(i);
   }, [playing, cur && cur.id, isYt]);
   useEffect(() => {
@@ -459,7 +498,7 @@ function App() {
             e.target.setVolume(st.vol); if (st.vol === 0) e.target.mute(); else e.target.unMute();
             if (st.curId) { ytCur.current = st.curId; if (st.playing) e.target.loadVideoById(st.curId); else e.target.cueVideoById(st.curId); }
           },
-          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); if (pendSeek.current != null) { try { e.target.seekTo(pendSeek.current, true); } catch (x) {} pendSeek.current = null; } } },
+          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { applyRate.current(); const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); if (pendSeek.current != null) { try { e.target.seekTo(pendSeek.current, true); } catch (x) {} pendSeek.current = null; } } },
           onError: () => { say("No se puede reproducir este video aquí. Pasando al siguiente."); endRef.current(); },
         },
       });
@@ -722,7 +761,9 @@ function App() {
   const [dlOpen, setDlOpen] = useState(false), [dlFiles, setDlFiles] = useState({ apk: false, win: false });
   const [haveApp, setHaveApp] = useState(() => { try { return localStorage.getItem("tuki.haveApp") === "1"; } catch (e) { return false; } });
   const [instOff, setInstOff] = useState(() => { try { return Date.now() < Number(localStorage.getItem("tuki.instOff") || 0); } catch (e) { return false; } });
-  const appReady = isStandalone || haveApp;
+  const isDesk = !!window.tukiDesktop;
+  useEffect(() => { try { if (window.tukiDesktop) window.tukiDesktop.setPrefs({ auto: !!pref.auto, close: pref.close }); } catch (e) {} }, [pref.auto, pref.close]);
+  const appReady = isStandalone || haveApp || isDesk;
   const markHave = () => { setHaveApp(true); setDlOpen(false); try { localStorage.setItem("tuki.haveApp", "1"); } catch (e) {} };
   const unmarkHave = () => { setHaveApp(false); try { localStorage.removeItem("tuki.haveApp"); localStorage.removeItem("tuki.instOff"); } catch (e) {} setInstOff(false); };
   const snoozeInstall = () => { setInstOff(true); try { localStorage.setItem("tuki.instOff", String(Date.now() + 7 * 864e5)); } catch (e) {} };
@@ -976,31 +1017,98 @@ function App() {
     if (location.search.includes("offline=1")) { setTab("off"); setModal("ajustes"); }
     return () => { removeEventListener("online", on); removeEventListener("offline", off); removeEventListener("beforeinstallprompt", bip); removeEventListener("appinstalled", ins); };
   }, []);
+  const resumeCtx = () => { const e = fxEng.current; if (e && !e.fail && e.ctx.state === "suspended") e.ctx.resume().catch(() => {}); };
+  // Archivos guardados en el equipo pasan por el motor de efectos (Web Audio); los streams remotos usan un reproductor simple
+  const getFxEl = (blob) => {
+    if (!blob) return elPlain.current;
+    if (!fxEng.current) {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error("sin audio");
+        const ctx = new AC(), el = new Audio(), src = ctx.createMediaElementSource(el);
+        const dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver(), amp = ctx.createGain(), comp = ctx.createDynamicsCompressor();
+        conv.buffer = makeImpulse(ctx);
+        comp.threshold.value = -10; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.25;
+        src.connect(dry); src.connect(conv); conv.connect(wet); dry.connect(amp); wet.connect(amp); amp.connect(comp); comp.connect(ctx.destination);
+        fxEng.current = { ctx, el, dry, wet, amp };
+      } catch (e) { fxEng.current = { fail: true }; }
+    }
+    const e = fxEng.current; return e && !e.fail ? e.el : elPlain.current;
+  };
+  applyRate.current = () => {
+    const P = FX[fx] || FX.none, el = locAud.current;
+    if (el) { try { el.defaultPlaybackRate = P.r; el.playbackRate = P.r; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false; } catch (e) {} }
+    const e = fxEng.current;
+    if (e && !e.fail) { const t = e.ctx.currentTime; e.wet.gain.setTargetAtTime(P.wet * 0.55, t, 0.05); e.dry.gain.setTargetAtTime(P.wet ? 0.8 : 1, t, 0.05); e.amp.gain.setTargetAtTime(Math.max(0, vol / 100) * boost, t, 0.05); }
+    const yp = ytRef.current;
+    if (isYt && yp && ytReady.current && yp.setPlaybackRate) {
+      try { const rs = (yp.getAvailablePlaybackRates && yp.getAvailablePlaybackRates()) || [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]; yp.setPlaybackRate(rs.reduce((bst, x) => Math.abs(x - P.r) < Math.abs(bst - P.r) ? x : bst, rs[0])); } catch (e2) {}
+    }
+  };
+  useEffect(() => { applyRate.current(); }, [fx, boost, vol, cur && cur.id, isYt, isLoc, fxFull]);
   useEffect(() => { // reproduce el archivo local desde IndexedDB
-    if (!locAud.current) locAud.current = new Audio();
+    if (!locAud.current) { elPlain.current = locAud.current = new Audio(); }
+    const isFxEl = (el) => !!(fxEng.current && !fxEng.current.fail && el === fxEng.current.el);
+    const setLevel = (el) => { el.volume = isFxEl(el) ? 1 : Math.max(0, Math.min(1, vol / 100)); };
     const a = locAud.current;
-    if (!isLoc) { a.pause(); return; }
-    a.volume = Math.max(0, Math.min(1, vol / 100));
-    if (locUrl.current && locUrl.current.id === cur.id) { if (playing) a.play().catch(() => {}); else a.pause(); return; }
+    if (!isLoc) { a.pause(); setFxFull(false); return; }
+    setLevel(a);
+    if (locUrl.current && locUrl.current.id === cur.id) { setFxFull(isFxEl(a)); if (playing) { resumeCtx(); a.play().catch(() => {}); } else a.pause(); return; }
     let dead = false;
     idbGet(cur.id).catch(() => null).then(b => { // primero el archivo guardado en el equipo; si no existe, el stream (Jamendo)
       if (dead) return; if (!b && !cur.src) { say("No encontré el archivo en este equipo"); return; }
+      const el = getFxEl(!!b);
+      if (locAud.current !== el) { try { locAud.current.pause(); } catch (e) {} locAud.current = el; }
+      setFxFull(isFxEl(el)); setLevel(el);
       if (locUrl.current) URL.revokeObjectURL(locUrl.current.u);
-      const u = b ? URL.createObjectURL(b) : cur.src; locUrl.current = { id: cur.id, u }; a.src = u; a.currentTime = stRef.current.pos || 0;
-      if (stRef.current.playing) a.play().catch(() => {});
+      const u = b ? URL.createObjectURL(b) : cur.src; locUrl.current = { id: cur.id, u }; el.src = u; el.currentTime = stRef.current.pos || 0;
+      applyRate.current();
+      if (stRef.current.playing) { resumeCtx(); el.play().catch(() => {}); }
     });
     return () => { dead = true; };
   }, [cur && cur.id, isLoc, playing, vol]);
   useEffect(() => { const a = locAud.current; if (isLoc && a && locUrl.current && locUrl.current.id === cur.id && Math.abs(a.currentTime - pos) > 1.8) a.currentTime = pos; }, [pos]);
-  useEffect(() => { // controles en pantalla de bloqueo y auriculares
+  // Controles en la pantalla de bloqueo, la notificación de Android y las teclas multimedia del PC
+  useEffect(() => {
     if (!cur || !("mediaSession" in navigator)) return;
     try {
-      navigator.mediaSession.metadata = new MediaMetadata({ title: cur.t, artist: cur.a, album: "Tuki" });
-      navigator.mediaSession.setActionHandler("play", () => setPlaying(true));
-      navigator.mediaSession.setActionHandler("pause", () => setPlaying(false));
-      navigator.mediaSession.setActionHandler("nexttrack", () => { if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); } });
+      const aw = (cur.th && !/^data:/.test(cur.th)) ? [{ src: cur.th, sizes: "320x180", type: "image/jpeg" }] : [{ src: "/icon-512.png", sizes: "512x512", type: "image/png" }];
+      navigator.mediaSession.metadata = new MediaMetadata({ title: cur.t, artist: cur.a || "Tuki", album: room ? room.name : "Tuki", artwork: aw });
     } catch (e) {}
-  }, [cur && cur.id, idx, queue.length]);
+  }, [cur && cur.id, room && room.name]);
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    const set = (act, fn) => { try { navigator.mediaSession.setActionHandler(act, fn); } catch (e) {} };
+    set("play", () => setPlaying(true));
+    set("pause", () => setPlaying(false));
+    set("nexttrack", idx < queue.length - 1 ? () => { setIdx(idx + 1); setPos(0); } : null);
+    set("previoustrack", idx > 0 ? () => { setIdx(idx - 1); setPos(0); } : () => seekRef.current && seekRef.current(0));
+    set("seekto", (d) => { if (d && d.seekTime != null && seekRef.current) seekRef.current(Math.floor(d.seekTime)); });
+    set("seekbackward", () => seekRef.current && seekRef.current(Math.max(0, stRef.current.pos - 10)));
+    set("seekforward", () => seekRef.current && seekRef.current(stRef.current.pos + 10));
+  }, [idx, queue.length]);
+  useEffect(() => { if ("mediaSession" in navigator) { try { navigator.mediaSession.playbackState = cur ? (playing ? "playing" : "paused") : "none"; } catch (e) {} } }, [playing, cur && cur.id]);
+  useEffect(() => {
+    if (!cur || !("mediaSession" in navigator) || !navigator.mediaSession.setPositionState || !(curDur > 0)) return;
+    try { navigator.mediaSession.setPositionState({ duration: curDur, position: Math.max(0, Math.min(pos, curDur)), playbackRate: 1 }); } catch (e) {}
+  }, [Math.floor(pos / 5), curDur, playing, cur && cur.id]);
+  // Al volver a la app (desde segundo plano, pantalla bloqueada o sin red): se reanuda y se re-sincroniza con la sala
+  useEffect(() => {
+    const back = async () => {
+      if (document.hidden) return;
+      const c = stRef.current;
+      try { const fe = fxEng.current; if (fe && !fe.fail && fe.ctx.state === "suspended") fe.ctx.resume(); } catch (e) {}
+      if (roomRow.current && sb) {
+        refreshRoom(roomRow.current);
+        const { data } = await sb.from("room_state").select("*").eq("room_id", roomRow.current.id).maybeSingle();
+        if (data) { applyRef.current(data); return; }
+      }
+      if (!c.playing) return;
+      try { const yp = ytRef.current; if (c.curId && yp && ytReady.current && yp.getPlayerState && yp.getPlayerState() !== 1) yp.playVideo(); } catch (e) {}
+      const la = locAud.current; if (la && la.paused && locUrl.current && locUrl.current.id === (cur && cur.id)) la.play().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", back); addEventListener("pageshow", back); addEventListener("online", back);
+    return () => { document.removeEventListener("visibilitychange", back); removeEventListener("pageshow", back); removeEventListener("online", back); };
+  }, []);
   // ===== TIEMPO REAL =====
   useEffect(() => { if (uid) setReads(ls("tuki.reads." + uid, {})); }, [uid]);
   useEffect(() => { if (dm && !document.hidden) markRead(dm.uid); }, [dm, dms]);
@@ -1018,7 +1126,7 @@ function App() {
   }, [uid]);
   useEffect(() => { if (presRef.current) presRef.current.track({ status: me.status, song: musicLine }); }, [me.status, musicLine]);
   // Sincronización de música por Broadcast (instantánea) + latido del anfitrión cada 3 s para corregir desfases
-  hbRef.current = (h) => { const c = stRef.current; if (!c.playing || c.curId !== h.id) return; const t = h.pos + 0.15; if (Math.abs(c.pos - t) > 1.5) { setPos(Math.floor(t)); try { ytRef.current.seekTo(t, true); } catch (e) {} } };
+  hbRef.current = (h) => { const c = stRef.current; if (!c.playing || c.curId !== h.id || fxRef.current !== "none") return; const t = h.pos + 0.15; if (Math.abs(c.pos - t) > 1.5) { setPos(Math.floor(t)); try { ytRef.current.seekTo(t, true); } catch (e) {} } };
   useEffect(() => {
     if (!sb || !uid || !room) return;
     const ch = sb.channel("sync-" + room.id, { config: { broadcast: { self: false } } })
@@ -1030,7 +1138,11 @@ function App() {
   const iAmHost = !!(room && room.members.some(m => m.uid === uid && m.host));
   useEffect(() => {
     if (!iAmHost) return;
-    const i = setInterval(() => { const c = stRef.current; if (bcRef.current && c.playing && c.curId) bcRef.current.send({ type: "broadcast", event: "hb", payload: { id: c.curId, pos: c.pos } }); }, 3000);
+    const i = setInterval(() => {
+      const c = stRef.current; if (!bcRef.current || !c.playing || !c.curId || fxRef.current !== "none") return;
+      try { const yp = ytRef.current; if (yp && yp.getPlayerState && yp.getPlayerState() !== 1) return; } catch (e) {} // si el sistema pausó el video en segundo plano, no mandes una posición congelada a los demás
+      bcRef.current.send({ type: "broadcast", event: "hb", payload: { id: c.curId, pos: c.pos } });
+    }, 3000);
     return () => clearInterval(i);
   }, [iAmHost]);
   const artists = [...new Set(CATALOG.map(c => c.a))];
@@ -1074,13 +1186,14 @@ function App() {
             </div>
           ) : cur ? (
             <div className="flex flex-col items-center gap-5 w-full">
-              <div className={`relative aspect-square w-[min(52vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur)}>
+              <div className={`relative aspect-square w-[min(38vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur)}>
                 <span className="absolute inset-[38%] rounded-full bg-ink border border-hov/10" />
               </div>
               <div className="min-w-0 max-w-full">
                 <div className="text-2xl font-bold truncate">{cur.t}</div>
                 <div className="text-mut">{cur.a}</div>
               </div>
+              <FxPanel fx={fx} setFx={setFx} boost={boost} setBoost={setBoost} isYt={isYt} isLoc={isLoc} full={fxFull} />
             </div>
           ) : (
             <div className="text-mut">La cola está vacía. Busca una canción para empezar.</div>
@@ -1609,18 +1722,20 @@ function App() {
 
               {tab === "pref" && (
                 <div>
+                  {!isDesk && <div className="mb-3 rounded-2xl bg-surf2 border border-line p-3 text-xs text-tx3">Estas opciones funcionan en la <b className="text-hi">app de Windows</b> (el instalador .exe de “Descargar app”). Desde el navegador no se pueden activar.</div>}
+                  <div className={isDesk ? "" : "opacity-50 pointer-events-none"} aria-disabled={!isDesk}>
                   <Sw on={pref.auto} set={v => setPref(p => ({ ...p, auto: v }))} label="Iniciar tuki al encender el PC" hint="Se abre solo cuando prendes el computador." />
                   <div className="h-px bg-line my-2" />
                   <div className="py-3">
                     <div className="text-sm">Al pulsar la X de la ventana</div>
                     <div className="grid gap-2 mt-3">
-                      {[["tray", "Minimizar a la bandeja", "tuki sigue abierto en segundo plano y lo abres de nuevo desde la bandeja del sistema."], ["quit", "Cerrar por completo", "La app se cierra del todo y tendrás que abrir el launcher otra vez."]].map(([k, l, h]) => (
+                      {[["tray", "Minimizar a la bandeja", "La música sigue sonando en segundo plano y vuelves a abrir tuki desde la bandeja, junto al reloj."], ["quit", "Cerrar por completo", "La app se cierra del todo y la música se detiene."]].map(([k, l, h]) => (
                         <button key={k} onClick={() => setPref(p => ({ ...p, close: k }))} aria-pressed={pref.close === k} className={`text-left p-3 rounded-2xl border transition-colors ${pref.close === k ? "border-acc bg-surf2" : "border-line hover:bg-surf2"}`}>
                           <div className="text-sm font-semibold">{l}</div><div className="text-xs text-mut mt-0.5">{h}</div>
                         </button>
                       ))}
                     </div>
-                    <button onClick={() => say(pref.close === "tray" ? "La app se minimizaría a la bandeja" : "La app se cerraría por completo")} className="mt-3 text-sm text-acc3 hover:underline">Probar la X</button>
+                  </div>
                   </div>
                 </div>
               )}
@@ -1984,11 +2099,13 @@ function App() {
                 android: <DlCard key="android" ic="📱" title="Android" sub="Teléfono o tablet · APK" rec={isAndroid}>
                   {dlFiles.apk && <a href={DL.apk} download="Tuki.apk" onClick={() => say("Descargando… al terminar, ábrelo para instalar")} className={dlBtn}>Descargar APK</a>}
                   {!dlFiles.apk && installEv && isAndroid && <button onClick={installApp} className={dlBtn + " w-full"}>Instalar en Android</button>}
+                  <p className="text-xs text-mut">Con la pantalla apagada o en segundo plano suena sin pausarse la música de <b className="text-hi">Mi música</b> y Jamendo. YouTube puede pausarse al salir de la app; al volver se reanuda y se sincroniza con la sala.</p>
                   {dlFiles.apk && <p className="text-xs text-mut">Al abrir el archivo, Android pedirá permitir instalar apps de esta fuente. Acéptalo una sola vez.</p>}
                   {!dlFiles.apk && !(installEv && isAndroid) && <p className="text-xs text-mut">{isAndroid ? "Abre Tuki en Chrome, toca el menú ⋮ y elige “Instalar app”." : "Abre este mismo enlace desde Chrome en tu teléfono Android y vuelve a tocar “Descargar app”."}</p>}
                 </DlCard>,
                 win: <DlCard key="win" ic="💻" title="Windows" sub="Computadora · app de escritorio" rec={!isAndroid && !isIOS}>
-                  {dlFiles.win && <a href={DL.win} download className={dlBtn}>Descargar para Windows</a>}
+                  {dlFiles.win && <a href={DL.win} download className={dlBtn}>Descargar para Windows (.exe)</a>}
+                  {dlFiles.win && <p className="text-xs text-mut">Se queda en la bandeja del sistema y sigue sonando en segundo plano, con las teclas multimedia del teclado.</p>}
                   {installEv && !isAndroid && !isIOS && <button onClick={installApp} className={dlBtn + " w-full"}>Instalar en Windows</button>}
                   {!dlFiles.win && !(installEv && !isAndroid && !isIOS) && <p className="text-xs text-mut">Abre Tuki en <b className="text-hi">Chrome</b> o <b className="text-hi">Edge</b> desde tu PC. Toca el ícono de instalar al final de la barra de direcciones, o el menú ⋯ → Aplicaciones → Instalar este sitio como aplicación.</p>}
                 </DlCard>,
