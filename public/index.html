@@ -147,7 +147,7 @@ const isoDur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(i
 const decodeHtml = (t) => { const e = document.createElement("textarea"); e.innerHTML = t || ""; return e.value; };
 const hueOf = (id) => { let n = 0; for (const c of String(id)) n = (n * 31 + c.charCodeAt(0)) % 360; return n; };
 // Crea tu client_id gratis en https://devportal.jamendo.com y pégalo aquí
-const JAMENDO_CLIENT_ID = "PON_AQUI_TU_CLIENT_ID";
+const JAMENDO_CLIENT_ID = "c48367b7";
 const idb = (m, fn) => new Promise((res, rej) => { const o = indexedDB.open("tuki-offline", 1); o.onupgradeneeded = () => o.result.createObjectStore("audio"); o.onerror = () => rej(o.error); o.onsuccess = () => { const t = o.result.transaction("audio", m), r = fn(t.objectStore("audio")); t.oncomplete = () => res(r.result); t.onerror = () => rej(t.error); }; });
 const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb("readonly", x => x.get(k)), idbDel = (k) => idb("readwrite", x => x.delete(k));
 const REG = ls("tuki.reg", {});
