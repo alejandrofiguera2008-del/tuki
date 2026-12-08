@@ -48,7 +48,7 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.9.0";
+const APP_VERSION = "1.0.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 // Si el instalador pesa mucho, súbelo a GitHub Releases y pega aquí su enlace completo (https://github.com/.../releases/download/.../Tuki-Setup.exe)
 const DL = { apk: "/tuki.apk", win: "" };
@@ -170,51 +170,18 @@ const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb
 const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
-// Efectos de audio: velocidad (slowed / speed up), reverb y amplificador hasta 500 %
-// 4 filtros por estilo: [tipo, Hz, dB, Q]. El primero es la banda de graves / subgraves (32-125 Hz)
-const EQ0 = [["lowshelf", 125, 0, 0.7], ["peaking", 250, 0, 1], ["peaking", 3000, 0, 1], ["highshelf", 10000, 0, 0.7]];
-const FX = {
-  none:   { r: 1,    wet: 0, eq: EQ0 },
-  // Slowed: +3 dB en subgraves (peso), limpia 150-250 Hz, rescata la voz (3-5 kHz) y devuelve aire en 10 kHz
-  slow:   { r: 0.85, wet: 0, eq: [["lowshelf", 125, 3, 0.7], ["peaking", 200, -3, 1], ["peaking", 4000, 2, 1], ["highshelf", 10000, 2, 0.7]] },
-  // Speed up: +4 dB en subgraves (recupera el golpe), suaviza voz aguda (3-6 kHz) y baja platillos / "S" desde 8 kHz
-  fast:   { r: 1.25, wet: 0, eq: [["lowshelf", 125, 4, 0.7], ["peaking", 250, 0, 1], ["peaking", 4500, -3, 0.8], ["highshelf", 8000, -3, 0.7]] },
-  // Slowed + Reverb: -3 dB en subgraves (la reverb no retumba), recorta 200-400 Hz, realza 3 kHz; reverb filtrada (pasa-altos 200 Hz, pasa-bajos 9 kHz)
-  reslow: { r: 0.85, wet: 1, eq: [["lowshelf", 125, -3, 0.7], ["peaking", 300, -3, 0.9], ["peaking", 3000, 2, 1], ["highshelf", 10000, 0, 0.7]] },
-};
-const FX_INFO = {
-  slow: "Más peso (+3 dB en graves y subgraves, 32-125 Hz), graves medios limpios (−3 dB en 200 Hz), voz con presencia (+2 dB en 4 kHz) y aire en 10 kHz.",
-  fast: "Recupera el golpe (+4 dB en graves y subgraves, 32-125 Hz), voz aguda suavizada (−3 dB en 4.5 kHz) y platillos y “S” más suaves (−3 dB desde 8 kHz).",
-  reslow: "La reverb no retumba (−3 dB en graves y subgraves, 32-125 Hz), mezcla sin barro (−3 dB en 300 Hz, +2 dB en 3 kHz) y reverb limpia: sin graves bajo 200 Hz ni brillo metálico sobre 9 kHz.",
-};
-const makeImpulse = (ctx, sec = 3, decay = 2.6) => { const len = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, len, ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); } return b; };
-const FxPanel = ({ fx, setFx, boost, setBoost, isYt, isLoc, full }) => {
-  const real = isYt || isLoc;
-  const chips = [["slow", "Slowed", "0.85×", false], ["fast", "Speed up", "1.25×", false], ["reslow", "Slowed + Reverb", "0.85× + eco", true]];
-  const note = isYt ? "En YouTube solo cambia la velocidad (el tono no cambia). El ecualizador, el reverb y el amplificador no están disponibles."
-    : isLoc && !full ? "Descarga la canción (ícono de descarga) para usar el ecualizador, el reverb y el amplificador."
-    : !real ? "Las canciones de ejemplo no tienen efectos." : "";
+// Amplificador de volumen hasta 500 % (solo audio guardado en el equipo: YouTube no permite procesar su audio)
+const AmpPanel = ({ boost, setBoost, isYt, isLoc, full }) => {
+  const note = isYt ? "En canciones de YouTube el volumen no se puede amplificar (llega hasta 100 %)."
+    : isLoc && !full ? "Descarga la canción (ícono de descarga) para usar el amplificador."
+    : !isYt && !isLoc ? "Las canciones de ejemplo no se pueden amplificar." : "";
   return (
-    <div className="w-full max-w-md rounded-2xl bg-surf/80 border border-line p-3 text-left" role="group" aria-label="Efectos de audio">
-      <div className="flex flex-wrap justify-center gap-2">
-        {chips.map(([k, l, sub, needFull]) => {
-          const off = !real || (needFull && !full), on = fx === k;
-          return (
-            <button key={k} disabled={off} aria-pressed={on} onClick={() => setFx(on ? "none" : k)} title={off ? "No disponible para esta canción" : on ? "Quitar efecto" : l}
-              className={`px-3 py-1.5 rounded-full border text-sm transition-colors ${on ? "bg-acc text-onacc border-acc font-semibold" : "border-line2 text-tx2 hover:bg-surf2"} ${off ? "opacity-40 cursor-not-allowed" : ""}`}>
-              {l}<span className={`ml-1.5 text-[11px] ${on ? "text-onacc/80" : "text-mut"}`}>{sub}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="mt-3 flex items-center gap-3">
+    <div className="w-full max-w-md rounded-2xl bg-surf/80 border border-line p-3 text-left" role="group" aria-label="Amplificador de volumen">
+      <div className="flex items-center gap-3">
         <label htmlFor="amp" className="text-xs text-tx3 shrink-0 w-24">Amplificador</label>
         <input id="amp" type="range" min="100" max="500" step="25" value={Math.round(boost * 100)} disabled={!full} onChange={e => setBoost(+e.target.value / 100)} style={{ "--p": `${(boost - 1) / 4 * 100}%` }} className="slim flex-1 min-w-0" aria-label="Amplificador de volumen" />
         <span className={`w-12 text-right text-sm tabular-nums ${boost > 2 ? "text-neg" : "text-tx2"}`}>{Math.round(boost * 100)}%</span>
       </div>
-      {fx !== "none" && real && (
-        <p className="mt-3 text-xs text-tx3" aria-live="polite"><b className="text-acc3">{(chips.find(c => c[0] === fx) || [])[1]}:</b> {full ? FX_INFO[fx] : "se aplica solo la velocidad y el tono; el ecualizador y el reverb necesitan la canción descargada."}</p>
-      )}
       {boost > 1.5 && full && <p className="mt-2 text-xs text-neg">Volumen muy alto: baja el volumen del equipo antes de subirlo y cuida tus oídos y tus bocinas.</p>}
       {note && <p className="mt-2 text-xs text-mut">{note}</p>}
     </div>
@@ -351,9 +318,8 @@ function App() {
   const [playing, setPlaying] = useState(true);
   const [loop, setLoop] = useState(false);
   const [vol, setVol] = useState(70);
-  const [fx, setFx] = useState("none"), [boost, setBoost] = useState(1), [fxFull, setFxFull] = useState(false);
-  const fxRef = useRef("none"), elPlain = useRef(null), fxEng = useRef(null), applyRate = useRef(() => {});
-  fxRef.current = fx;
+  const [boost, setBoost] = useState(1), [fxFull, setFxFull] = useState(false);
+  const elPlain = useRef(null), fxEng = useRef(null), applyRate = useRef(() => {});
   const [pos, setPos] = useState(0);
   const [menu, setMenu] = useState(false);
   const [modal, setModal] = useState(null);
@@ -517,7 +483,7 @@ function App() {
             e.target.setVolume(st.vol); if (st.vol === 0) e.target.mute(); else e.target.unMute();
             if (st.curId) { ytCur.current = st.curId; if (st.playing) e.target.loadVideoById(st.curId); else e.target.cueVideoById(st.curId); }
           },
-          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { applyRate.current(); const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); if (pendSeek.current != null) { try { e.target.seekTo(pendSeek.current, true); } catch (x) {} pendSeek.current = null; } } },
+          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); if (pendSeek.current != null) { try { e.target.seekTo(pendSeek.current, true); } catch (x) {} pendSeek.current = null; } } },
           onError: () => { say("No se puede reproducir este video aquí. Pasando al siguiente."); endRef.current(); },
         },
       });
@@ -1044,33 +1010,17 @@ function App() {
       try {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error("sin audio");
         const ctx = new AC(), el = new Audio(), src = ctx.createMediaElementSource(el);
-        const dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver(), amp = ctx.createGain(), comp = ctx.createDynamicsCompressor();
-        const mk = (t, f, g, q) => { const n = ctx.createBiquadFilter(); n.type = t; n.frequency.value = f; n.gain.value = g; n.Q.value = q; return n; };
-        const eq = EQ0.map(c => mk(c[0], c[1], c[2], c[3])), rhp = mk("highpass", 200, 0, 0.7), rlp = mk("lowpass", 9000, 0, 0.7);
-        conv.buffer = makeImpulse(ctx);
-        comp.threshold.value = 0; comp.knee.value = 12; comp.ratio.value = 1; comp.attack.value = 0.003; comp.release.value = 0.25;
-        const last = eq.reduce((x, y) => { x.connect(y); return y; }, src);
-        last.connect(dry); last.connect(conv); conv.connect(rhp); rhp.connect(rlp); rlp.connect(wet);
-        dry.connect(amp); wet.connect(amp); amp.connect(comp); comp.connect(ctx.destination);
-        fxEng.current = { ctx, el, dry, wet, amp, eq, comp };
+        const amp = ctx.createGain(), lim = ctx.createDynamicsCompressor();
+        // limitador: evita que el volumen amplificado se corte y se distorsione
+        lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.1;
+        src.connect(amp); amp.connect(lim); lim.connect(ctx.destination);
+        fxEng.current = { ctx, el, amp, lim };
       } catch (e) { fxEng.current = { fail: true }; }
     }
     const e = fxEng.current; return e && !e.fail ? e.el : elPlain.current;
   };
-  applyRate.current = () => {
-    const P = FX[fx] || FX.none, el = locAud.current;
-    if (el) { try { el.defaultPlaybackRate = P.r; el.playbackRate = P.r; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false; } catch (e) {} }
-    const e = fxEng.current;
-    if (e && !e.fail) { const t = e.ctx.currentTime; e.wet.gain.setTargetAtTime(P.wet * 0.5, t, 0.05); e.dry.gain.setTargetAtTime(P.wet ? 0.85 : 1, t, 0.05); e.amp.gain.setTargetAtTime(Math.max(0, vol / 100) * boost, t, 0.05);
-      P.eq.forEach((c, i) => { const f = e.eq[i]; if (!f) return; try { f.type = c[0]; } catch (x) {} f.frequency.setTargetAtTime(c[1], t, 0.05); f.gain.setTargetAtTime(c[2], t, 0.05); f.Q.setTargetAtTime(c[3], t, 0.05); });
-      const lim = boost > 1 || fx !== "none";   // limitador solo cuando hace falta (amplificador o efectos), para no tocar tu música normal
-      e.comp.threshold.setTargetAtTime(lim ? -10 : 0, t, 0.05); e.comp.ratio.setTargetAtTime(lim ? 8 : 1, t, 0.05); }
-    const yp = ytRef.current;
-    if (isYt && yp && ytReady.current && yp.setPlaybackRate) {
-      try { const rs = (yp.getAvailablePlaybackRates && yp.getAvailablePlaybackRates()) || [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]; yp.setPlaybackRate(rs.reduce((bst, x) => Math.abs(x - P.r) < Math.abs(bst - P.r) ? x : bst, rs[0])); } catch (e2) {}
-    }
-  };
-  useEffect(() => { applyRate.current(); }, [fx, boost, vol, cur && cur.id, isYt, isLoc, fxFull]);
+  applyRate.current = () => { const e = fxEng.current; if (e && !e.fail) e.amp.gain.setTargetAtTime(Math.max(0, vol / 100) * boost, e.ctx.currentTime, 0.05); };
+  useEffect(() => { applyRate.current(); }, [boost, vol, cur && cur.id, isLoc, fxFull]);
   useEffect(() => { // reproduce el archivo local desde IndexedDB
     if (!locAud.current) { elPlain.current = locAud.current = new Audio(); }
     const isFxEl = (el) => !!(fxEng.current && !fxEng.current.fail && el === fxEng.current.el);
@@ -1152,7 +1102,7 @@ function App() {
   }, [uid]);
   useEffect(() => { if (presRef.current) presRef.current.track({ status: me.status, song: musicLine }); }, [me.status, musicLine]);
   // Sincronización de música por Broadcast (instantánea) + latido del anfitrión cada 3 s para corregir desfases
-  hbRef.current = (h) => { const c = stRef.current; if (!c.playing || c.curId !== h.id || fxRef.current !== "none") return; const t = h.pos + 0.15; if (Math.abs(c.pos - t) > 1.5) { setPos(Math.floor(t)); try { ytRef.current.seekTo(t, true); } catch (e) {} } };
+  hbRef.current = (h) => { const c = stRef.current; if (!c.playing || c.curId !== h.id) return; const t = h.pos + 0.15; if (Math.abs(c.pos - t) > 1.5) { setPos(Math.floor(t)); try { ytRef.current.seekTo(t, true); } catch (e) {} } };
   useEffect(() => {
     if (!sb || !uid || !room) return;
     const ch = sb.channel("sync-" + room.id, { config: { broadcast: { self: false } } })
@@ -1165,7 +1115,7 @@ function App() {
   useEffect(() => {
     if (!iAmHost) return;
     const i = setInterval(() => {
-      const c = stRef.current; if (!bcRef.current || !c.playing || !c.curId || fxRef.current !== "none") return;
+      const c = stRef.current; if (!bcRef.current || !c.playing || !c.curId) return;
       try { const yp = ytRef.current; if (yp && yp.getPlayerState && yp.getPlayerState() !== 1) return; } catch (e) {} // si el sistema pausó el video en segundo plano, no mandes una posición congelada a los demás
       bcRef.current.send({ type: "broadcast", event: "hb", payload: { id: c.curId, pos: c.pos } });
     }, 3000);
@@ -1212,14 +1162,14 @@ function App() {
             </div>
           ) : cur ? (
             <div className="flex flex-col items-center gap-5 w-full">
-              <div className={`relative aspect-square w-[min(38vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur)}>
+              <div className={`relative aspect-square w-[min(46vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur)}>
                 <span className="absolute inset-[38%] rounded-full bg-ink border border-hov/10" />
               </div>
               <div className="min-w-0 max-w-full">
                 <div className="text-2xl font-bold truncate">{cur.t}</div>
                 <div className="text-mut">{cur.a}</div>
               </div>
-              <FxPanel fx={fx} setFx={setFx} boost={boost} setBoost={setBoost} isYt={isYt} isLoc={isLoc} full={fxFull} />
+              <AmpPanel boost={boost} setBoost={setBoost} isYt={isYt} isLoc={isLoc} full={fxFull} />
             </div>
           ) : (
             <div className="text-mut">La cola está vacía. Busca una canción para empezar.</div>
