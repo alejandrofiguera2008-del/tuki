@@ -48,7 +48,9 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
+// Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
+const DL = { apk: "/tuki.apk", win: "/tuki-setup.exe" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
 let ICON_SCALE = 1;
 const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
@@ -80,6 +82,17 @@ const Sw = ({ on, set, label, hint, extra }) => (
     <button role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={`shrink-0 w-10 h-6 rounded-full p-0.5 transition-colors ${on ? "bg-acc" : "bg-line2"}`}><span className={`block w-5 h-5 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} /></button>
   </div>
 );
+const DlCard = ({ ic, title, sub, rec, children }) => (
+  <div className={`rounded-2xl border p-4 ${rec ? "border-acc bg-ink/60" : "border-line bg-ink/30"}`}>
+    <div className="flex items-center gap-3 mb-3">
+      <span className="w-11 h-11 rounded-xl bg-surf grid place-items-center text-xl shrink-0" aria-hidden="true">{ic}</span>
+      <span className="min-w-0 flex-1"><span className="block font-semibold">{title}</span><span className="block text-xs text-mut">{sub}</span></span>
+      {rec && <span className="px-2 py-0.5 rounded-full bg-acc/20 text-acc3 text-[11px] font-semibold shrink-0">Tu dispositivo</span>}
+    </div>
+    <div className="space-y-2 text-sm text-tx2">{children}</div>
+  </div>
+);
+const dlBtn = "block w-full text-center py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors";
 const inp = "w-full bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2";
 const lab = "block text-sm text-tx3 mb-1";
 const Badge = ({ n, cls = "" }) => <span className={`min-w-[18px] h-[18px] px-1 rounded-full bg-negb text-onneg text-[11px] font-bold leading-none grid place-items-center ${cls}`} aria-label={`${n} sin leer`}>{n > 99 ? "99+" : n}</span>;
@@ -639,12 +652,25 @@ function App() {
   };
   const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = /android/i.test(navigator.userAgent);
+  const [dlOpen, setDlOpen] = useState(false), [dlFiles, setDlFiles] = useState({ apk: false, win: false });
+  const [haveApp, setHaveApp] = useState(() => { try { return localStorage.getItem("tuki.haveApp") === "1"; } catch (e) { return false; } });
   const [instOff, setInstOff] = useState(() => { try { return Date.now() < Number(localStorage.getItem("tuki.instOff") || 0); } catch (e) { return false; } });
-  const [iosHelp, setIosHelp] = useState(false);
+  const appReady = isStandalone || haveApp;
+  const markHave = () => { setHaveApp(true); setDlOpen(false); try { localStorage.setItem("tuki.haveApp", "1"); } catch (e) {} };
+  const unmarkHave = () => { setHaveApp(false); try { localStorage.removeItem("tuki.haveApp"); localStorage.removeItem("tuki.instOff"); } catch (e) {} setInstOff(false); };
   const snoozeInstall = () => { setInstOff(true); try { localStorage.setItem("tuki.instOff", String(Date.now() + 7 * 864e5)); } catch (e) {} };
-  const askInstall = () => { if (installEv) installApp(); else if (isIOS) setIosHelp(true); else say("Abre el menú del navegador y elige “Instalar app”"); };
-  const showInstallBar = !!acct && !isStandalone && !instOff && (!!installEv || isIOS);
-  const installApp = async () => { if (!installEv) return; installEv.prompt(); try { await installEv.userChoice; } catch (e) {} setInstallEv(null); };
+  const showInstallBar = !!acct && !appReady && !instOff && !dlOpen;
+  const installApp = async () => { if (!installEv) return; installEv.prompt(); try { const c = await installEv.userChoice; if (c && c.outcome === "accepted") markHave(); } catch (e) {} setInstallEv(null); };
+  useEffect(() => {
+    if (isStandalone) { try { localStorage.setItem("tuki.haveApp", "1"); } catch (e) {} return; }
+    // ¿existen los instaladores en el servidor? (un HEAD; si el servidor devuelve la página, no cuenta)
+    const probe = (u) => fetch(u, { method: "HEAD", cache: "no-store" }).then(r => r.ok && !/text\/html/i.test(r.headers.get("content-type") || "")).catch(() => false);
+    Promise.all([probe(DL.apk), probe(DL.win)]).then(([apk, win]) => setDlFiles({ apk, win }));
+    try { if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(l => { if (l && l.length) markHave(); }).catch(() => {}); } catch (e) {}
+    const ins = () => markHave(); addEventListener("appinstalled", ins);
+    return () => removeEventListener("appinstalled", ins);
+  }, []);
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
   const addFriend = async (e) => {
     e.preventDefault();
@@ -1203,7 +1229,7 @@ function App() {
             </ul>
           )}
           {[["Amigos", P.users, () => { setFTab(reqIn.length ? "solicitudes" : "amigos"); setModal("amigos"); }, reqIn.length], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
-          {!isStandalone && (installEv || isIOS) && navBtn(["Instalar Tuki", P.download, askInstall])}
+          {!appReady && navBtn(["Descargar app", P.download, () => setDlOpen(true)])}
         </div>
         <div className="absolute bottom-0 left-0 right-0 px-5 text-xs text-mut2" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>tuki v{APP_VERSION}</div>
       </nav>
@@ -1463,9 +1489,8 @@ function App() {
                   <div className="flex items-center gap-3 mb-4 rounded-2xl bg-surf2 border border-line p-3">
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${netOn ? "bg-ok" : "bg-negb"}`} />
                     <span className="flex-1 min-w-0 text-sm">{netOn ? "Con conexión" : "Sin conexión · lo guardado sigue sonando"}</span>
-                    {installEv || (isIOS && !isStandalone) ? <button onClick={askInstall} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar app</button>
-                      : isStandalone ? <span className="text-xs text-ok">App instalada</span>
-                      : <span className="text-xs text-mut text-right">Menú del navegador → Instalar</span>}
+                    {!appReady ? <button onClick={() => setDlOpen(true)} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Descargar app</button>
+                      : <span className="text-xs text-ok text-right">App instalada{!isStandalone && <button onClick={unmarkHave} className="block ml-auto text-mut underline">¿Ya no la tienes?</button>}</span>}
                   </div>
                   <div className="mb-5">
                     <div className="flex items-baseline justify-between mb-2"><span className="text-sm font-semibold">Música libre · Jamendo</span><span className="text-xs text-mut">descarga permitida por el artista</span></div>
@@ -1782,21 +1807,46 @@ function App() {
         </div>))}</div>}
       {!netOn && <div role="status" className="fixed z-[70] top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-surf2 border border-line2 text-sm shadow-xl shadow-black/50 whitespace-nowrap"><span className="w-2 h-2 rounded-full bg-negb" />Sin conexión<button onClick={() => { setTab("off"); setModal("ajustes"); }} className="ml-1 px-3 py-1 rounded-full bg-acc text-onacc font-semibold hover:bg-acc2">Mi música</button></div>}
       {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
-      {showInstallBar && !modal && <div role="region" aria-label="Instalar Tuki" className="fixed z-[72] left-3 right-3 sm:left-auto sm:right-4 sm:w-[22rem] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 shadow-2xl shadow-black/60" style={{ bottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}>
+      {showInstallBar && !modal && <div role="region" aria-label="Descargar Tuki" className="fixed z-[72] left-3 right-3 sm:left-auto sm:right-4 sm:w-[22rem] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 shadow-2xl shadow-black/60" style={{ bottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}>
         <img src="/icon-192.png" alt="" className="w-11 h-11 rounded-xl shrink-0" />
-        <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Instala Tuki</span><span className="block text-xs text-mut">Ábrela como una app, a pantalla completa</span></span>
+        <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Descarga la app de Tuki</span><span className="block text-xs text-mut">Windows, Android y iPhone</span></span>
         <button onClick={snoozeInstall} className="px-2 py-1.5 text-xs text-mut hover:text-tx2">Luego</button>
-        <button onClick={askInstall} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar</button>
+        <button onClick={() => setDlOpen(true)} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Descargar</button>
       </div>}
-      {iosHelp && <div className="fixed inset-0 z-[90] grid place-items-end sm:place-items-center bg-black/60 p-4" onClick={() => setIosHelp(false)}>
-        <div className="w-full max-w-sm rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Instalar en iPhone o iPad">
-          <h3 className="font-bold text-lg">Instalar Tuki en tu iPhone</h3>
-          <ol className="mt-3 space-y-2 text-sm text-tx2 list-decimal pl-5">
-            <li>Abre esta página en <b className="text-hi">Safari</b>.</li>
-            <li>Toca el botón <b className="text-hi">Compartir</b> (el cuadrado con la flecha hacia arriba).</li>
-            <li>Elige <b className="text-hi">Añadir a pantalla de inicio</b> y toca <b className="text-hi">Añadir</b>.</li>
-          </ol>
-          <button onClick={() => { setIosHelp(false); snoozeInstall(); }} className="mt-4 w-full py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Entendido</button>
+      {dlOpen && !appReady && <div className="fixed inset-0 z-[90] grid place-items-end sm:place-items-center bg-black/60 p-3" onClick={() => setDlOpen(false)}>
+        <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Descargar aplicación">
+          <div className="flex items-center gap-3 mb-4">
+            <img src="/icon-192.png" alt="" className="w-12 h-12 rounded-2xl shrink-0" />
+            <div className="min-w-0 flex-1"><h3 className="font-bold text-lg leading-tight">Descargar Tuki</h3><p className="text-xs text-mut">Elige tu dispositivo</p></div>
+            <button onClick={() => setDlOpen(false)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+          </div>
+          <div className="space-y-3">
+            {(() => {
+              const cards = {
+                android: <DlCard key="android" ic="📱" title="Android" sub="Teléfono o tablet · APK" rec={isAndroid}>
+                  {dlFiles.apk && <a href={DL.apk} download="Tuki.apk" onClick={() => say("Descargando… al terminar, ábrelo para instalar")} className={dlBtn}>Descargar APK</a>}
+                  {!dlFiles.apk && installEv && isAndroid && <button onClick={installApp} className={dlBtn + " w-full"}>Instalar en Android</button>}
+                  {dlFiles.apk && <p className="text-xs text-mut">Al abrir el archivo, Android pedirá permitir instalar apps de esta fuente. Acéptalo una sola vez.</p>}
+                  {!dlFiles.apk && !(installEv && isAndroid) && <p className="text-xs text-mut">{isAndroid ? "Abre Tuki en Chrome, toca el menú ⋮ y elige “Instalar app”." : "Abre este mismo enlace desde Chrome en tu teléfono Android y vuelve a tocar “Descargar app”."}</p>}
+                </DlCard>,
+                win: <DlCard key="win" ic="💻" title="Windows" sub="Computadora · app de escritorio" rec={!isAndroid && !isIOS}>
+                  {dlFiles.win && <a href={DL.win} download className={dlBtn}>Descargar para Windows</a>}
+                  {installEv && !isAndroid && !isIOS && <button onClick={installApp} className={dlBtn + " w-full"}>Instalar en Windows</button>}
+                  {!dlFiles.win && !(installEv && !isAndroid && !isIOS) && <p className="text-xs text-mut">Abre Tuki en <b className="text-hi">Chrome</b> o <b className="text-hi">Edge</b> desde tu PC. Toca el ícono de instalar al final de la barra de direcciones, o el menú ⋯ → Aplicaciones → Instalar este sitio como aplicación.</p>}
+                </DlCard>,
+                ios: <DlCard key="ios" ic="🍎" title="iPhone y iPad" sub="Desde Safari" rec={isIOS}>
+                  <ol className="list-decimal pl-5 space-y-1 text-xs text-mut">
+                    <li>Abre Tuki en <b className="text-hi">Safari</b>.</li>
+                    <li>Toca <b className="text-hi">Compartir</b> (cuadrado con flecha hacia arriba).</li>
+                    <li>Elige <b className="text-hi">Añadir a pantalla de inicio</b> y toca <b className="text-hi">Añadir</b>.</li>
+                  </ol>
+                </DlCard>
+              };
+              const order = isIOS ? ["ios", "android", "win"] : isAndroid ? ["android", "win", "ios"] : ["win", "android", "ios"];
+              return order.map(k => cards[k]);
+            })()}
+          </div>
+          <button onClick={markHave} className="mt-4 w-full py-2.5 rounded-xl border border-line2 text-sm text-tx2 hover:bg-hov/5">Ya la tengo instalada</button>
         </div>
       </div>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}

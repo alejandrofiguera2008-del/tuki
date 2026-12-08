@@ -1,6 +1,6 @@
 // Tuki · service worker: la app abre al instante y también sin conexión.
 // Los datos en vivo (Supabase, YouTube, audio) nunca se guardan aquí.
-const VER = "tuki-v2";
+const VER = "tuki-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 const CDN = ["cdn.jsdelivr.net", "cdn.tailwindcss.com", "fonts.googleapis.com", "fonts.gstatic.com"];
 
@@ -18,6 +18,9 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+
+  // Instaladores y descargas grandes: directo a la red, nunca a caché
+  if (/\.(apk|aab|exe|msix|msi|zip)$/i.test(url.pathname) || req.headers.has("range")) return;
 
   // Abrir la app (incluye enlaces ?sala=CODIGO): red primero, y sin conexión la última versión guardada
   if (req.mode === "navigate") {
