@@ -146,6 +146,8 @@ const secs = (d) => (d || "").split(":").reduce((a, x) => a * 60 + (+x || 0), 0)
 const isoDur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ""); if (!m) return ""; const h = +m[1] || 0, mi = +m[2] || 0, sc = +m[3] || 0; const z = (n) => String(n).padStart(2, "0"); return h ? `${h}:${z(mi)}:${z(sc)}` : `${mi}:${z(sc)}`; };
 const decodeHtml = (t) => { const e = document.createElement("textarea"); e.innerHTML = t || ""; return e.value; };
 const hueOf = (id) => { let n = 0; for (const c of String(id)) n = (n * 31 + c.charCodeAt(0)) % 360; return n; };
+// Crea tu client_id gratis en https://devportal.jamendo.com y pégalo aquí
+const JAMENDO_CLIENT_ID = "PON_AQUI_TU_CLIENT_ID";
 const idb = (m, fn) => new Promise((res, rej) => { const o = indexedDB.open("tuki-offline", 1); o.onupgradeneeded = () => o.result.createObjectStore("audio"); o.onerror = () => rej(o.error); o.onsuccess = () => { const t = o.result.transaction("audio", m), r = fn(t.objectStore("audio")); t.oncomplete = () => res(r.result); t.onerror = () => rej(t.error); }; });
 const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb("readonly", x => x.get(k)), idbDel = (k) => idb("readwrite", x => x.delete(k));
 const REG = ls("tuki.reg", {});
@@ -263,7 +265,7 @@ function App() {
   const [dm, setDm] = useState(null);
   const [dms, setDms] = useState({});
   const [dmDraft, setDmDraft] = useState("");
-  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [netOn, setNetOn] = useState(navigator.onLine), [installEv, setInstallEv] = useState(null);
+  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [netOn, setNetOn] = useState(navigator.onLine), [jmQ, setJmQ] = useState(""), [jmRes, setJmRes] = useState(null), [jmBusy, setJmBusy] = useState(false), [dlBusy, setDlBusy] = useState({}), [installEv, setInstallEv] = useState(null);
   const [delF, setDelF] = useState(null);
   const dmEnd = useRef(null);
   const [room, setRoom] = useState(null);
@@ -351,7 +353,7 @@ function App() {
   const cur = queue[idx];
   const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
 
-  const isYt = !!(cur && cur.yt), isLoc = !!(cur && cur.loc);
+  const isYt = !!(cur && cur.yt), isLoc = !!(cur && (cur.loc || cur.src));
   const [ytDur, setYtDur] = useState(0);
   const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null);
   const curDur = cur ? ((isYt && ytDur) ? ytDur : secs(cur.d)) : 0;
@@ -590,7 +592,7 @@ function App() {
     setPlaylists(l => [...l, { id: Date.now(), name: `Mi playlist ${n}`, h: queue[0].h, ids: queue.map(s => s.id) }]);
     say(`Guardada como “Mi playlist ${n}”`);
   };
-  const saveOffline = (s) => { if (s && s.loc) { say("Ya está guardada en este equipo"); return; } say("Esta canción necesita internet. Sube tus archivos de audio para llevarlos sin conexión."); setTab("off"); setModal("ajustes"); };
+  const saveOffline = (s) => { if (s && s.jm) { downloadJm(s); return; } if (s && s.loc) { say("Ya está guardada en este equipo"); return; } say("Las canciones de YouTube no se pueden guardar en el equipo. Agrega aquí tus archivos de audio."); setTab("off"); setModal("ajustes"); };
   const rmOffline = (id) => { idbDel(id).catch(() => {}); setLoc(l => l.filter(x => x.id !== id)); say("Archivo eliminado de este equipo"); };
   const addLocal = async (files) => {
     const out = [];
@@ -605,7 +607,32 @@ function App() {
     }
     if (out.length) { setLoc(l => [...l, ...out]); say(`${out.length} guardada${out.length > 1 ? "s" : ""} sin conexión`); try { navigator.storage.persist(); } catch (e) {} }
   };
-  const playLocal = (s) => { if (room) { say("Los archivos locales solo suenan en tu equipo, no en la sala"); return; } playNowSong(s); setMode("playing"); setModal(null); };
+  const playLocal = (s) => { if (room && !s.src) { say("Los archivos locales solo suenan en tu equipo, no en la sala"); return; } playNowSong(s); setMode("playing"); setModal(null); };
+  const fmtSec = (n) => Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
+  const jmSearch = async (e) => {
+    if (e) e.preventDefault();
+    if (JAMENDO_CLIENT_ID.startsWith("PON_")) { say("Falta pegar tu client_id de Jamendo en index.html"); return; }
+    setJmBusy(true);
+    try {
+      const q = jmQ.trim(), u = `https://api.jamendo.com/v3.0/tracks/?client_id=${JAMENDO_CLIENT_ID}&format=json&limit=24&imagesize=200&audiodlallowed=true` + (q ? `&search=${encodeURIComponent(q)}` : "&order=popularity_week");
+      const j = await (await fetch(u)).json();
+      if (!j.headers || j.headers.status !== "success") throw new Error((j.headers && j.headers.error_message) || "Respuesta inválida");
+      setJmRes((j.results || []).map(t => ({ id: "jm-" + t.id, jm: true, t: t.name, a: t.artist_name, d: fmtSec(Math.round(Number(t.duration) || 0)), h: hueOf(t.id), th: t.image, src: t.audio, dlurl: t.audiodownload_allowed ? t.audiodownload : "", page: t.shareurl })));
+    } catch (er) { say("No se pudo buscar en Jamendo: " + (er.message || "revisa tu conexión")); setJmRes([]); }
+    setJmBusy(false);
+  };
+  const downloadJm = async (s) => {
+    if (loc.some(x => x.id === s.id)) { say("Ya está guardada en este equipo"); return; }
+    if (!s.dlurl) { say("El artista no permite descargar esta canción"); return; }
+    setDlBusy(b => ({ ...b, [s.id]: true }));
+    try {
+      const r = await fetch(s.dlurl); if (!r.ok) throw new Error("HTTP " + r.status);
+      const b = await r.blob(); if (!b.size) throw new Error("vacío");
+      await idbPut(s.id, b); setLoc(l => [...l, { id: s.id, jm: true, loc: true, t: s.t, a: s.a, d: s.d, h: s.h, th: s.th, src: s.src }]);
+      say(`“${s.t}” guardada sin conexión`); try { navigator.storage.persist(); } catch (e) {}
+    } catch (er) { say("Jamendo no permitió la descarga desde el navegador. Ábrela desde su página."); if (s.page) window.open(s.page, "_blank", "noopener"); }
+    setDlBusy(b => { const n = { ...b }; delete n[s.id]; return n; });
+  };
   const installApp = async () => { if (!installEv) return; installEv.prompt(); try { await installEv.userChoice; } catch (e) {} setInstallEv(null); };
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
   const addFriend = async (e) => {
@@ -814,12 +841,12 @@ function App() {
     a.volume = Math.max(0, Math.min(1, vol / 100));
     if (locUrl.current && locUrl.current.id === cur.id) { if (playing) a.play().catch(() => {}); else a.pause(); return; }
     let dead = false;
-    idbGet(cur.id).then(b => {
-      if (dead) return; if (!b) { say("No encontré el archivo en este equipo"); return; }
+    idbGet(cur.id).catch(() => null).then(b => { // primero el archivo guardado en el equipo; si no existe, el stream (Jamendo)
+      if (dead) return; if (!b && !cur.src) { say("No encontré el archivo en este equipo"); return; }
       if (locUrl.current) URL.revokeObjectURL(locUrl.current.u);
-      const u = URL.createObjectURL(b); locUrl.current = { id: cur.id, u }; a.src = u; a.currentTime = stRef.current.pos || 0;
+      const u = b ? URL.createObjectURL(b) : cur.src; locUrl.current = { id: cur.id, u }; a.src = u; a.currentTime = stRef.current.pos || 0;
       if (stRef.current.playing) a.play().catch(() => {});
-    }).catch(() => say("No pude abrir el archivo guardado"));
+    });
     return () => { dead = true; };
   }, [cur && cur.id, isLoc, playing, vol]);
   useEffect(() => { const a = locAud.current; if (isLoc && a && locUrl.current && locUrl.current.id === cur.id && Math.abs(a.currentTime - pos) > 1.8) a.currentTime = pos; }, [pos]);
@@ -946,7 +973,7 @@ function App() {
               {share && (
                 <div className="absolute bottom-full mb-2 w-full rounded-2xl bg-surf border border-line p-1.5 shadow-2xl shadow-black/50">
                   {[["Guardar lista", "Lista guardada"], ["Compartir enlace de la sala", "Enlace copiado"], ["Escuchar sin conexión", "Descarga iniciada"]].map(([l, m]) => (
-                    <button key={l} onClick={() => { setShare(false); if (l === "Guardar lista") saveList(); else say(m); }} className="w-full text-left px-3 py-2.5 rounded-xl text-sm hover:bg-surf2">{l}</button>
+                    <button key={l} onClick={() => { setShare(false); if (l === "Guardar lista") saveList(); else if (l.startsWith("Compartir")) { if (room) copyUrl(); else say("Primero crea una sala para compartir su enlace"); } else { setTab("off"); setModal("ajustes"); } }} className="w-full text-left px-3 py-2.5 rounded-xl text-sm hover:bg-surf2">{l}</button>
                   ))}
                 </div>
               )}
@@ -1397,7 +1424,27 @@ function App() {
                       : (matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? <span className="text-xs text-ok">App instalada</span>
                       : <span className="text-xs text-mut text-right">Menú del navegador → Instalar</span>}
                   </div>
-                  <p className="text-sm text-mut mb-3">Tus archivos de audio (MP3, M4A, WAV, OGG…) se guardan en este equipo y suenan sin internet. Las canciones de YouTube siempre necesitan conexión.</p>
+                  <div className="mb-5">
+                    <div className="flex items-baseline justify-between mb-2"><span className="text-sm font-semibold">Música libre · Jamendo</span><span className="text-xs text-mut">descarga permitida por el artista</span></div>
+                    <form onSubmit={jmSearch} className="flex gap-2 mb-2">
+                      <input value={jmQ} onChange={e => setJmQ(e.target.value)} placeholder="Busca artista, canción o género" aria-label="Buscar en Jamendo" className="flex-1 min-w-0 bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 text-sm outline-none placeholder:text-mut2" />
+                      <button type="submit" disabled={jmBusy || !netOn} className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-50">{jmBusy ? "…" : "Buscar"}</button>
+                    </form>
+                    {jmRes === null && <button onClick={() => jmSearch()} disabled={!netOn} className="text-xs text-acc3 hover:underline disabled:opacity-50">Ver lo más escuchado esta semana</button>}
+                    <ul className="space-y-1 max-h-72 overflow-y-auto">
+                      {(jmRes || []).map(t => { const saved = loc.some(x => x.id === t.id); return (
+                        <li key={t.id} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
+                          <span className="w-11 h-11 rounded-lg shrink-0" style={art(t)} />
+                          <span className="min-w-0 flex-1"><span className="block truncate text-sm">{t.t}</span><span className="block truncate text-xs text-mut">{t.a} · {t.d}</span></span>
+                          <button onClick={() => { playNowSong(t); setMode("playing"); setModal(null); }} className="w-9 h-9 grid place-items-center rounded-full text-acc3 hover:bg-hov/10" aria-label={`Reproducir ${t.t}`}><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
+                          {saved ? <span className="w-9 text-center text-ok text-xs" title="Guardada">✓</span>
+                            : <button onClick={() => downloadJm(t)} disabled={!t.dlurl || !!dlBusy[t.id]} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-hi hover:bg-hov/10 disabled:opacity-40" aria-label={t.dlurl ? `Guardar ${t.t} sin conexión` : "El artista no permite descargar"} title={t.dlurl ? "Guardar sin conexión" : "No descargable"}>{dlBusy[t.id] ? <span className="text-xs">…</span> : <Ic d={P.download} s={17} />}</button>}
+                        </li>); })}
+                      {jmRes && jmRes.length === 0 && <li className="text-sm text-mut text-center py-4">Sin resultados.</li>}
+                    </ul>
+                    <p className="text-[11px] text-mut2 mt-2">Música: Jamendo · licencias Creative Commons. Cada artista decide si permite la descarga.</p>
+                  </div>
+                  <p className="text-sm text-mut mb-3">Tus archivos de audio (MP3, M4A, WAV, OGG…) también se guardan en este equipo y suenan sin internet. Las canciones de YouTube siempre necesitan conexión.</p>
                   <label className="flex items-center justify-center gap-2 w-full py-3 mb-3 rounded-2xl border border-dashed border-line2 text-sm text-tx3 hover:border-acc hover:text-hi focus-within:border-acc cursor-pointer transition-colors" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addLocal([...e.dataTransfer.files]); }}>
                     <Ic d={P.download} s={16} />Agregar archivos de audio
                     <input type="file" accept="audio/*,.mp3,.m4a,.flac,.opus" multiple className="sr-only" onChange={e => { addLocal([...e.target.files]); e.target.value = ""; }} />
