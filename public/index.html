@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tuki · música en sala</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#12101a">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tuki"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<script>if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎧</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
@@ -25,11 +31,11 @@
   button:focus-visible,input:focus-visible{outline:2px solid rgb(var(--acc));outline-offset:2px}
   .spin{animation:spin 24s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
-  @keyframes invIn{0%{opacity:0;transform:translateY(-18px) scale(.95)}60%{opacity:1;transform:translateY(3px) scale(1.01)}100%{opacity:1;transform:none}}
-  @keyframes invRing{0%{box-shadow:0 0 0 0 rgb(var(--acc)/.6)}100%{box-shadow:0 0 0 16px rgb(var(--acc)/0)}}
-  .inv-card{animation:invIn .5s cubic-bezier(.2,.8,.3,1) both}
-  .inv-ring{animation:invRing 1.9s ease-out infinite}
-  @media (prefers-reduced-motion:reduce){.spin,.inv-card,.inv-ring{animation:none!important}*{transition:none!important}}
+  @media (prefers-reduced-motion:reduce){.spin,.invin,.eq i{animation:none}*{transition:none!important}}
+  .eq i{display:block;width:3px;height:100%;background:currentColor;border-radius:2px;transform-origin:bottom;animation:eq .9s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}
+  @keyframes eq{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+  @keyframes invin{from{opacity:0;transform:translateY(-14px) scale(.96)}to{opacity:1;transform:none}}
+  .invin{animation:invin .45s cubic-bezier(.2,.9,.3,1.1)}
   ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgb(var(--line));border-radius:3px}
 </style>
 </head>
@@ -89,11 +95,6 @@ const NO_SB = "Falta conectar la base de datos. Revisa SUPABASE_URL y SUPABASE_A
 const toAcct = (p, u) => ({ uid: p.id, email: u.email || "", name: p.name, id: p.tag, h: p.hue, photo: p.photo, nameAt: p.name_changed_at ? new Date(p.name_changed_at).getTime() : 0, hasPw: ((u.app_metadata || {}).providers || []).includes("email") });
 const authErr = (e) => {
   const m = ((e && e.message) || "").toLowerCase();
-  try { console.error("[auth error]", e && e.status, e && e.code, e && e.message, e); } catch (x) {}
-  if (m.includes("not authorized") || (e && e.code === "email_address_not_authorized")) return "Supabase solo envía correos a miembros de tu equipo. Configura un SMTP propio (Auth → SMTP Settings)";
-  if (m.includes("database error")) return "Error de base de datos al crear el perfil (revisa el trigger de auth.users en Supabase → Logs)";
-  if (m.includes("signups not allowed") || m.includes("signup is disabled") || m.includes("signups are disabled") || (e && e.code === "signup_disabled") || (e && e.code === "email_provider_disabled")) return "El registro con correo está desactivado en Supabase (Auth → Providers → Email)";
-  if (m.includes("error sending") || m.includes("sending confirmation")) return "Supabase no pudo enviar el correo de confirmación. Revisa el SMTP";
   if (m.includes("invalid login")) return "Correo o contraseña incorrectos";
   if (m.includes("not confirmed")) return "Primero confirma tu correo: te enviamos un enlace";
   if (m.includes("already registered")) return "Ya existe una cuenta con ese correo";
@@ -101,7 +102,7 @@ const authErr = (e) => {
   if (m.includes("password") && (m.includes("least") || m.includes("weak"))) return "La contraseña es demasiado débil";
   if (m.includes("same password") || m.includes("different from the old")) return "La nueva contraseña debe ser distinta a la actual";
   if (m.includes("fetch") || m.includes("network")) return "Sin conexión. Revisa tu internet";
-  return "No se pudo completar" + (e && e.message ? " (" + e.message + ")" : "") + ". Inténtalo de nuevo";
+  return "No se pudo completar. Inténtalo de nuevo";
 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -145,6 +146,8 @@ const secs = (d) => (d || "").split(":").reduce((a, x) => a * 60 + (+x || 0), 0)
 const isoDur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ""); if (!m) return ""; const h = +m[1] || 0, mi = +m[2] || 0, sc = +m[3] || 0; const z = (n) => String(n).padStart(2, "0"); return h ? `${h}:${z(mi)}:${z(sc)}` : `${mi}:${z(sc)}`; };
 const decodeHtml = (t) => { const e = document.createElement("textarea"); e.innerHTML = t || ""; return e.value; };
 const hueOf = (id) => { let n = 0; for (const c of String(id)) n = (n * 31 + c.charCodeAt(0)) % 360; return n; };
+const idb = (m, fn) => new Promise((res, rej) => { const o = indexedDB.open("tuki-offline", 1); o.onupgradeneeded = () => o.result.createObjectStore("audio"); o.onerror = () => rej(o.error); o.onsuccess = () => { const t = o.result.transaction("audio", m), r = fn(t.objectStore("audio")); t.oncomplete = () => res(r.result); t.onerror = () => rej(t.error); }; });
+const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb("readonly", x => x.get(k)), idbDel = (k) => idb("readwrite", x => x.delete(k));
 const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
@@ -226,38 +229,6 @@ function SearchBox({ onAdd, onPlay, big, queueIds }) {
   );
 }
 
-const InviteCard = ({ iv, busy, i, onJoin, onNo }) => {
-  const joining = busy === iv.id + ":y", declining = busy === iv.id + ":n", hue = iv.from.hue == null ? 265 : iv.from.hue;
-  return (
-    <div className="inv-card pointer-events-auto relative overflow-hidden rounded-3xl border border-line2 bg-surf2/95 backdrop-blur-xl shadow-2xl shadow-black/60" style={{ animationDelay: `${i * 90}ms` }} role="alertdialog" aria-label={`${iv.from.name} te está invitando a ${iv.room.name}`}>
-      <div className="absolute inset-0 pointer-events-none" style={{ background: `radial-gradient(110% 80% at 0% 0%, hsl(${hue} 80% 60% / .22), transparent 62%)` }} />
-      <div className="relative p-4">
-        <div className="flex items-center gap-3.5">
-          <span className="relative shrink-0 w-12 h-12">
-            <span className="inv-ring absolute inset-0 rounded-full" />
-            <Av u={{ photo: iv.from.photo, h: hue }} cls="w-12 h-12 relative ring-2 ring-surf2" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-tight truncate"><span className="font-bold text-hi">{iv.from.name}</span> <span className="text-mut text-sm">#{iv.from.tag}</span></p>
-            <p className="text-sm text-tx2 mt-0.5">te está invitando a escuchar música juntos</p>
-          </div>
-        </div>
-        <div className="mt-3.5 flex items-center gap-3 rounded-2xl bg-ink/55 border border-line px-3 py-2.5">
-          <span className="w-10 h-10 shrink-0 rounded-xl grid place-items-center bg-acc/15 text-acc3"><Ic d={P.note} s={20} /></span>
-          <span className="min-w-0 flex-1"><span className="block font-semibold text-hi truncate">{iv.room.name}</span><span className="block text-xs text-mut">{iv.room.is_private ? "Sala privada" : "Sala pública"}</span></span>
-          {iv.count > 0 && <span className="text-xs text-tx3 tabular-nums shrink-0">{iv.count}/6 dentro</span>}
-        </div>
-        <div className="mt-3.5 flex gap-2">
-          <button onClick={onNo} disabled={!!busy} className="px-4 py-2.5 rounded-xl border border-line2 text-sm text-tx2 hover:bg-hov/5 transition-colors disabled:opacity-50">{declining ? "Rechazando…" : "Rechazar"}</button>
-          <button onClick={onJoin} disabled={!!busy} className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors disabled:opacity-70 flex items-center justify-center gap-2">
-            {joining ? <><span className="w-4 h-4 rounded-full border-2 border-onacc/30 border-t-onacc animate-spin" />Entrando…</> : <>Unirte a la sala</>}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 function App() {
   const [mode, setMode] = useState("start"); // start | playing
   const [hq, setHq] = useState(""); const [hArt, setHArt] = useState(null);
@@ -292,7 +263,7 @@ function App() {
   const [dm, setDm] = useState(null);
   const [dms, setDms] = useState({});
   const [dmDraft, setDmDraft] = useState("");
-  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null);
+  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [online, setOnline] = useState(navigator.onLine), [installEv, setInstallEv] = useState(null);
   const [delF, setDelF] = useState(null);
   const dmEnd = useRef(null);
   const [room, setRoom] = useState(null);
@@ -304,7 +275,7 @@ function App() {
   const [fs, setFs] = useState(() => ls("tuki.fs", 16));
   const [isz, setIsz] = useState(() => ls("tuki.isz", "m"));
   const [theme, setTheme] = useState(() => ls("tuki.theme", "morado"));
-  const [offIds, setOffIds] = useState(() => ls("tuki.off", [5, 6]));
+  const [offIds, setOffIds] = useState([]);
   const [delOff, setDelOff] = useState(null);
   const [playlists, setPlaylists] = useState(() => ls("tuki.pl", [
     { id: 1, name: "Para la terraza", h: 265, ids: [1, 5, 8] },
@@ -380,7 +351,7 @@ function App() {
   const cur = queue[idx];
   const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
 
-  const isYt = !!(cur && cur.yt);
+  const isYt = !!(cur && cur.yt), isLoc = !!(cur && cur.loc);
   const [ytDur, setYtDur] = useState(0);
   const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null);
   const curDur = cur ? ((isYt && ytDur) ? ytDur : secs(cur.d)) : 0;
@@ -464,7 +435,7 @@ function App() {
     const ids = friends.filter(f => rInv.includes(fKey(f))).map(f => f.uid);
     const { data, error } = await sb.rpc("create_room", { p_name: name, p_priv: rPriv, p_invitees: ids });
     if (error) { setRErr(error.message); return; }
-    roomRow.current = data; signalInvites(ids); await refreshRoom(data); syncSig.current = sigOf(queue, idx, playing); pushRoom();
+    ids.forEach(notifyInvite); roomRow.current = data; await refreshRoom(data); syncSig.current = sigOf(queue, idx, playing); pushRoom();
     setRName(""); setRInv([]); setRErr("");
   };
   const copyUrl = () => { try { navigator.clipboard.writeText(room.url); } catch (e) {} say("Enlace copiado"); };
@@ -619,11 +590,23 @@ function App() {
     setPlaylists(l => [...l, { id: Date.now(), name: `Mi playlist ${n}`, h: queue[0].h, ids: queue.map(s => s.id) }]);
     say(`Guardada como “Mi playlist ${n}”`);
   };
-  const saveOffline = (s) => {
-    if (offIds.includes(s.id)) { say("Ya está disponible sin conexión"); return; }
-    setOffIds(l => [...l, s.id]); say(`“${s.t}” guardada sin conexión`);
+  const saveOffline = (s) => { if (s && s.loc) { say("Ya está guardada en este equipo"); return; } say("Esta canción necesita internet. Sube tus archivos de audio para llevarlos sin conexión."); setTab("off"); setModal("ajustes"); };
+  const rmOffline = (id) => { idbDel(id).catch(() => {}); setLoc(l => l.filter(x => x.id !== id)); say("Archivo eliminado de este equipo"); };
+  const addLocal = async (files) => {
+    const out = [];
+    for (const f of files) {
+      if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|ogg|wav|flac|opus)$/i.test(f.name)) continue;
+      const id = "loc-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const d = await new Promise(r => { const a = new Audio(), u = URL.createObjectURL(f); a.preload = "metadata"; a.onloadedmetadata = () => { URL.revokeObjectURL(u); const n = Math.round(a.duration || 0); r(n ? Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0") : ""); }; a.onerror = () => { URL.revokeObjectURL(u); r(""); }; a.src = u; });
+      if (!d) { say(`No pude leer “${f.name}”`); continue; }
+      try { await idbPut(id, f); } catch (e) { say(`No hay espacio para guardar “${f.name}”`); continue; }
+      const base = f.name.replace(/\.[^.]+$/, ""), m = base.split(" - ");
+      out.push({ id, loc: true, t: m.length > 1 ? m.slice(1).join(" - ") : base, a: m.length > 1 ? m[0] : "Mis archivos", d, h: hueOf(id) });
+    }
+    if (out.length) { setLoc(l => [...l, ...out]); say(`${out.length} guardada${out.length > 1 ? "s" : ""} sin conexión`); try { navigator.storage.persist(); } catch (e) {} }
   };
-  const rmOffline = (id) => { setOffIds(l => l.filter(x => x !== id)); say("Descarga eliminada"); };
+  const playLocal = (s) => { if (room) { say("Los archivos locales solo suenan en tu equipo, no en la sala"); return; } playNowSong(s); setMode("playing"); setModal(null); };
+  const installApp = async () => { if (!installEv) return; installEv.prompt(); try { await installEv.userChoice; } catch (e) {} setInstallEv(null); };
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
   const addFriend = async (e) => {
     e.preventDefault();
@@ -682,7 +665,7 @@ function App() {
   // ===== SOCIAL (Supabase): amigos, chat privado, salas e invitaciones =====
   const uid = acct && acct.uid;
   const roomRow = useRef(null);
-  const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null);
+  const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null), seenInv = useRef(null), locAud = useRef(null), locUrl = useRef(null);
   nfRef.current = nf; dmRef.current = dm; friendsRef.current = friends; membersRef.current = room ? room.members : []; chatRef.current = chat && chatTab === "sala";
   const ts = (m) => new Date(m.created_at).getTime();
   const unreadOf = (fu) => (dms[fu] || []).filter(m => m.sender_id !== uid && ts(m) > (reads[fu] || 0)).length;
@@ -691,10 +674,10 @@ function App() {
   const lastTs = (f) => { const l = dms[f.uid] || []; return l.length ? ts(l[l.length - 1]) : 0; };
   const presOf = (f) => { const p = online[f.uid]; return p && p.status !== "off" ? p : null; };
   const dotCls = (f) => { const p = presOf(f); return p ? (STATUS.find(x => x.id === p.status) || STATUS[0]).c : "bg-mut2"; };
+  const sortedFriends = [...friends].sort((a, b) => (presOf(b) ? 1 : 0) - (presOf(a) ? 1 : 0));
   const markRead = (fu) => { const l = dms[fu] || []; if (!l.length) return; const t = ts(l[l.length - 1]); setReads(r => { if ((r[fu] || 0) >= t) return r; const n = { ...r, [fu]: t }; try { localStorage.setItem("tuki.reads." + uid, JSON.stringify(n)); } catch (e) {} return n; }); };
   const askNotif = () => { try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {} };
-  const [invIn, setInvIn] = useState([]), [invBusy, setInvBusy] = useState(null);
-  const seenInv = useRef(null), loadInvitesRef = useRef(() => {});
+  const [invIn, setInvIn] = useState([]);
   const fmtT = (x) => new Date(x).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
   const fmtD = (x) => new Date(x).toLocaleDateString("es", { day: "numeric", month: "short" });
   const dmList = (f) => (dms[f.uid] || []).map(m => ({ who: m.sender_id === uid ? "Tú" : f.name, text: m.text, day: fmtD(m.created_at), t: fmtT(m.created_at) }));
@@ -702,40 +685,24 @@ function App() {
     const { data } = await sb.from("friendships").select("friend:profiles!friendships_friend_id_fkey(id,name,tag,hue,photo)").eq("user_id", uid);
     setFriends((data || []).filter(r => r.friend).map(r => ({ uid: r.friend.id, name: r.friend.name, id: r.friend.tag, h: r.friend.hue, photo: r.friend.photo, on: false })));
   };
-  // Avisa de una invitación nueva: sonido, vibración y notificación del sistema si la pestaña está oculta
-  const notifyInvite = (iv) => {
-    ping();
-    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
-    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-      try { new Notification(`${iv.from.name} te está invitando`, { body: `Únete a la sala “${iv.room.name}”`, tag: "inv-" + iv.id }); } catch (e) {}
+  const loadInvites = async () => {
+    const { data } = await sb.from("room_invites").select("id,room:rooms(id,name),from:profiles!room_invites_from_id_fkey(name,tag,hue,photo)").eq("to_id", uid).eq("status", "pending");
+    const l = (data || []).filter(x => x.room && x.from);
+    const fresh = seenInv.current ? l.filter(x => !seenInv.current.has(x.id)) : [];
+    seenInv.current = new Set(l.map(x => x.id)); setInvIn(l);
+    if (fresh.length) {
+      ping();
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(`${fresh[0].from.name} te invita`, { body: `Únete a “${fresh[0].room.name}” y escuchen juntos`, tag: "inv-" + fresh[0].id }); } catch (e) {} }
     }
   };
-  const loadInvites = async () => {
-    if (!sb || !uid) return;
-    const { data, error } = await sb.from("room_invites").select("id,room:rooms(id,name,is_private,closed),from:profiles!room_invites_from_id_fkey(name,tag,hue,photo)").eq("to_id", uid).eq("status", "pending");
-    if (error) return;
-    let list = (data || []).filter(x => x.room && x.from && !x.room.closed);
-    const counts = {};
-    try {
-      const ids = list.map(x => x.room.id);
-      if (ids.length) { const r = await sb.from("room_members").select("room_id").in("room_id", ids); (r.data || []).forEach(m => { counts[m.room_id] = (counts[m.room_id] || 0) + 1; }); }
-    } catch (e) {}
-    list = list.map(x => ({ ...x, count: counts[x.room.id] || 0 }));
-    setInvIn(list);
-    const seen = seenInv.current, fresh = seen ? list.filter(x => !seen.has(x.id)) : [];
-    seenInv.current = new Set(list.map(x => x.id));
-    if (fresh.length) notifyInvite(fresh[0]);
-  };
-  loadInvitesRef.current = loadInvites;
-  // Avisa en el instante a cada invitado (Broadcast: no depende de la base de datos)
-  const signalInvites = (ids) => {
-    (ids || []).forEach(id => {
-      try {
-        const c = sb.channel("inbox-" + id);
-        c.subscribe(st => { if (st === "SUBSCRIBED") c.send({ type: "broadcast", event: "invite", payload: { from: uid, t: Date.now() } }); });
-        setTimeout(() => { try { sb.removeChannel(c); } catch (e) {} }, 4000);
-      } catch (e) {}
-    });
+  // Aviso instantáneo por Broadcast al buzón del invitado; la invitación real siempre se lee de la base de datos
+  const notifyInvite = (to) => { try { const c = sb.channel("inbox-" + to); c.subscribe(s => { if (s === "SUBSCRIBED") c.send({ type: "broadcast", event: "invite", payload: {} }).finally(() => setTimeout(() => sb.removeChannel(c), 800)); }); } catch (e) {} };
+  const inviteFriend = async (f) => {
+    if (!roomRow.current || !room) return;
+    if (room.members.length + room.invites.filter(x => x.status === "pending").length >= 6) { say("La sala está llena (6/6)"); return; }
+    const { error } = await sb.rpc("invite_to_room", { p_room: String(roomRow.current.id), p_to: f.uid });
+    if (error) { say(/function|schema cache/i.test(error.message || "") ? "Falta ejecutar el SQL de invitaciones en Supabase" : error.message); return; }
+    notifyInvite(f.uid); refreshRoom(roomRow.current); say(`Invitación enviada a ${f.name}`);
   };
   const refreshRoom = async (r) => {
     const P = "id,name,tag,hue,photo";
@@ -749,13 +716,11 @@ function App() {
     setMsgs((ms.data || []).map(x => ({ who: x.p ? x.p.name : "?", text: x.text })));
   };
   const respondInvite = async (iv, ok) => {
-    if (invBusy) return;
-    setInvBusy(iv.id + (ok ? ":y" : ":n"));
+    if (joiningInv) return; setJoiningInv(iv.id);
     const { data, error } = await sb.rpc("respond_invite", { p_invite: iv.id, p_accept: ok });
-    setInvBusy(null);
-    setInvIn(l => l.filter(x => x.id !== iv.id));
-    if (error) { say(error.message); loadInvites(); return; }
-    if (ok) { const r = await sb.from("rooms").select("*").eq("id", data).single(); if (r.data) { await enterRoom(r.data); say("Te uniste a la sala"); } }
+    setJoiningInv(null); setInvIn(l => l.filter(x => x.id !== iv.id));
+    if (error) { say(error.message); return; }
+    if (ok) { const r = await sb.from("rooms").select("*").eq("id", data).single(); if (r.data) { await enterRoom(r.data); setModal(null); say(`Entraste a “${r.data.name}”`); } }
   };
   const syncSig = useRef(""), applyRef = useRef(null);
   const pushRoom = (p) => {
@@ -810,6 +775,7 @@ function App() {
         if (!viewing) { if (nfRef.current.msg) ping(); setDmToast({ f: f || { uid: m.sender_id, name: "Nuevo mensaje", id: "", h: 265 }, text: m.text }); }
         if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(f ? f.name : "Tuki", { body: m.text, tag: "dm-" + m.sender_id }); } catch (e) {} }
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, () => loadInvites())
       .on("postgres_changes", { event: "*", schema: "public", table: "room_invites" }, rr)
       .on("postgres_changes", { event: "*", schema: "public", table: "room_members" }, rr)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, ({ new: m }) => {
@@ -822,23 +788,8 @@ function App() {
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "room_state" }, ({ new: st }) => { if (st && st.room_id && roomRow.current && st.room_id === roomRow.current.id && st.updated_by !== uid && !bcRef.current) applyRef.current(st); })
       .subscribe();
-    return () => { sb.removeChannel(ch); };
-  }, [uid]);
-
-  // Invitaciones en tiempo real: Broadcast (instantáneo) + cambios de la base de datos + respaldo por si se corta la conexión
-  useEffect(() => {
-    if (!sb || !uid) return;
-    const go = () => loadInvitesRef.current();
-    const inbox = sb.channel("inbox-" + uid).on("broadcast", { event: "invite" }, go).subscribe(st => { if (st === "SUBSCRIBED") go(); });
-    const db = sb.channel("inv-" + uid)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, go)
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, go)
-      .on("postgres_changes", { event: "DELETE", schema: "public", table: "room_invites" }, go)
-      .subscribe();
-    const poll = setInterval(() => { if (!document.hidden) go(); }, 12000);
-    const back = () => { if (!document.hidden) go(); };
-    document.addEventListener("visibilitychange", back); window.addEventListener("focus", back); window.addEventListener("online", back);
-    return () => { clearInterval(poll); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); window.removeEventListener("online", back); sb.removeChannel(inbox); sb.removeChannel(db); seenInv.current = null; };
+    const inbox = sb.channel("inbox-" + uid).on("broadcast", { event: "invite" }, () => loadInvites()).subscribe();
+    return () => { sb.removeChannel(ch); sb.removeChannel(inbox); };
   }, [uid]);
 
   const playingMode = mode === "playing";
@@ -848,11 +799,44 @@ function App() {
   const mine = acct || { name: "Invitado", id: "----", h: 265 };
   const st = STATUS.find(x => x.id === me.status) || STATUS[0];
   const musicLine = me.musicMode === "off" ? "" : me.musicMode === "custom" ? me.music : (cur && playing ? `${cur.t} · ${cur.a}` : "");
+  // ===== PWA / SIN CONEXIÓN =====
+  useEffect(() => { try { localStorage.setItem("tuki.loc", JSON.stringify(loc)); } catch (e) {} }, [loc]);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false), bip = (e) => { e.preventDefault(); setInstallEv(e); }, ins = () => setInstallEv(null);
+    addEventListener("online", on); addEventListener("offline", off); addEventListener("beforeinstallprompt", bip); addEventListener("appinstalled", ins);
+    if (location.search.includes("offline=1")) { setTab("off"); setModal("ajustes"); }
+    return () => { removeEventListener("online", on); removeEventListener("offline", off); removeEventListener("beforeinstallprompt", bip); removeEventListener("appinstalled", ins); };
+  }, []);
+  useEffect(() => { // reproduce el archivo local desde IndexedDB
+    if (!locAud.current) locAud.current = new Audio();
+    const a = locAud.current;
+    if (!isLoc) { a.pause(); return; }
+    a.volume = Math.max(0, Math.min(1, vol / 100));
+    if (locUrl.current && locUrl.current.id === cur.id) { if (playing) a.play().catch(() => {}); else a.pause(); return; }
+    let dead = false;
+    idbGet(cur.id).then(b => {
+      if (dead) return; if (!b) { say("No encontré el archivo en este equipo"); return; }
+      if (locUrl.current) URL.revokeObjectURL(locUrl.current.u);
+      const u = URL.createObjectURL(b); locUrl.current = { id: cur.id, u }; a.src = u; a.currentTime = stRef.current.pos || 0;
+      if (stRef.current.playing) a.play().catch(() => {});
+    }).catch(() => say("No pude abrir el archivo guardado"));
+    return () => { dead = true; };
+  }, [cur && cur.id, isLoc, playing, vol]);
+  useEffect(() => { const a = locAud.current; if (isLoc && a && locUrl.current && locUrl.current.id === cur.id && Math.abs(a.currentTime - pos) > 1.8) a.currentTime = pos; }, [pos]);
+  useEffect(() => { // controles en pantalla de bloqueo y auriculares
+    if (!cur || !("mediaSession" in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: cur.t, artist: cur.a, album: "Tuki" });
+      navigator.mediaSession.setActionHandler("play", () => setPlaying(true));
+      navigator.mediaSession.setActionHandler("pause", () => setPlaying(false));
+      navigator.mediaSession.setActionHandler("nexttrack", () => { if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); } });
+    } catch (e) {}
+  }, [cur && cur.id, idx, queue.length]);
   // ===== TIEMPO REAL =====
   useEffect(() => { if (uid) setReads(ls("tuki.reads." + uid, {})); }, [uid]);
   useEffect(() => { if (dm && !document.hidden) markRead(dm.uid); }, [dm, dms]);
   useEffect(() => { if (chat && chatTab === "sala") setRoomUnread(0); }, [chat, chatTab, msgs.length]);
-  useEffect(() => { const n = totalUnread + invIn.length; document.title = (n ? `(${n}) ` : "") + "Tuki · música en sala"; }, [totalUnread, invIn.length]);
+  useEffect(() => { document.title = (totalUnread ? `(${totalUnread}) ` : "") + "Tuki · música en sala"; }, [totalUnread]);
   useEffect(() => { if (!dmToast) return; const t = setTimeout(() => setDmToast(null), 5000); return () => clearTimeout(t); }, [dmToast]);
   useEffect(() => { const h = () => { if (!document.hidden && dmRef.current) markRead(dmRef.current.uid); }; document.addEventListener("visibilitychange", h); return () => document.removeEventListener("visibilitychange", h); });
   // Presencia: quién está en línea y qué escucha
@@ -1174,7 +1158,7 @@ function App() {
         <div className="fixed inset-0 z-[66] grid place-items-center bg-black/60 p-4" onClick={() => setDelOff(null)}>
           <div className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="alertdialog" aria-label="Confirmar quitar descarga">
             <h3 className="font-bold text-lg">¿Eliminar descarga?</h3>
-            <p className="mt-2 text-sm text-tx3"><span className="text-hi font-semibold">“{delOff.t}”</span> de {delOff.a} se quitará de tu música sin conexión. Podrás volver a descargarla cuando quieras.</p>
+            <p className="mt-2 text-sm text-tx3"><span className="text-hi font-semibold">“{delOff.t}”</span> de {delOff.a} se borrará de este equipo. Tendrás que volver a agregar el archivo para escucharlo.</p>
             <div className="flex gap-2 mt-5">
               <button autoFocus onClick={() => setDelOff(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
               <button onClick={() => { rmOffline(delOff.id); setDelOff(null); }} className="flex-1 py-2.5 rounded-xl bg-negb text-onneg font-semibold hover:opacity-90">Eliminar</button>
@@ -1406,17 +1390,28 @@ function App() {
 
               {tab === "off" && (
                 <div>
-                  <p className="text-sm text-mut mb-4">Canciones guardadas en este equipo para escuchar sin internet.</p>
+                  <div className="flex items-center gap-3 mb-4 rounded-2xl bg-surf2 border border-line p-3">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${online ? "bg-ok" : "bg-negb"}`} />
+                    <span className="flex-1 min-w-0 text-sm">{online ? "Con conexión" : "Sin conexión · lo guardado sigue sonando"}</span>
+                    {installEv ? <button onClick={installApp} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar app</button>
+                      : (matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? <span className="text-xs text-ok">App instalada</span>
+                      : <span className="text-xs text-mut text-right">Menú del navegador → Instalar</span>}
+                  </div>
+                  <p className="text-sm text-mut mb-3">Tus archivos de audio (MP3, M4A, WAV, OGG…) se guardan en este equipo y suenan sin internet. Las canciones de YouTube siempre necesitan conexión.</p>
+                  <label className="flex items-center justify-center gap-2 w-full py-3 mb-3 rounded-2xl border border-dashed border-line2 text-sm text-tx3 hover:border-acc hover:text-hi focus-within:border-acc cursor-pointer transition-colors" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addLocal([...e.dataTransfer.files]); }}>
+                    <Ic d={P.download} s={16} />Agregar archivos de audio
+                    <input type="file" accept="audio/*,.mp3,.m4a,.flac,.opus" multiple className="sr-only" onChange={e => { addLocal([...e.target.files]); e.target.value = ""; }} />
+                  </label>
                   <ul className="space-y-1">
-                    {offIds.map(id => findSong(id)).filter(Boolean).map(s => (
+                    {loc.map(s => (
                       <li key={s.id} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
                         <span className="w-11 h-11 rounded-lg shrink-0" style={art(s)} />
-                        <span className="min-w-0 flex-1"><span className="block truncate text-sm">{s.t}</span><span className="block truncate text-xs text-mut">{s.a}{s.d ? ` · ${s.d}` : ""}</span></span>
-                        <button onClick={() => { playNowSong(s); setMode("playing"); setModal(null); }} className="w-9 h-9 grid place-items-center rounded-full text-acc3 hover:bg-hov/10" aria-label={`Reproducir ${s.t}`}><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
-                        <button onClick={() => setDelOff(s)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar descarga de ${s.t}`} title="Quitar descarga"><Ic d={P.x} s={17} /></button>
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm">{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
+                        <button onClick={() => playLocal(s)} className="w-9 h-9 grid place-items-center rounded-full text-acc3 hover:bg-hov/10" aria-label={`Reproducir ${s.t}`}><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
+                        <button onClick={() => setDelOff(s)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar ${s.t} de este equipo`} title="Quitar"><Ic d={P.x} s={17} /></button>
                       </li>
                     ))}
-                    {offIds.length === 0 && <li className="text-sm text-mut text-center py-10">Aún no tienes música descargada. Pulsa el ícono de descarga mientras suena una canción para guardarla.</li>}
+                    {loc.length === 0 && <li className="text-sm text-mut text-center py-8">Aún no hay archivos guardados. Agrega los tuyos y quedarán disponibles sin conexión.</li>}
                   </ul>
                 </div>
               )}
@@ -1473,21 +1468,20 @@ function App() {
               <span className="text-xs text-mut tabular-nums">{1 + rInv.length}/6 personas</span>
             </div>
             <ul className="space-y-1 mb-3">
-              {friends.length === 0 && <li className="text-sm text-mut py-3 text-center">Aún no tienes amigos agregados. Puedes crear la sala y compartir el enlace.</li>}
-              {friends.slice().sort((a, b) => (presOf(b) ? 1 : 0) - (presOf(a) ? 1 : 0)).map(f => {
+              {sortedFriends.map(f => {
                 const k = fKey(f), sel = rInv.includes(k), on = !!presOf(f), dis = !sel && rInv.length >= 5;
                 return (
                   <li key={k}>
                     <button type="button" disabled={dis} onClick={() => toggleInv(k)} aria-pressed={sel} className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${sel ? "bg-surf2" : "hover:bg-surf2"} disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}>
                       <span className="w-9 h-9 rounded-full shrink-0" style={art(f)} />
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${on ? "text-ok" : "text-mut"}`}>{on ? "Conectado: le llegará al instante" : "Desconectado: la verá al entrar"}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${on ? "text-ok" : "text-mut"}`}>{on ? "Conectado · le llega al instante" : "Desconectado · la verá al entrar"}</span></span>
                       <span className={`w-5 h-5 rounded-md border grid place-items-center ${sel ? "bg-acc border-transparent text-onacc" : "border-line2"}`}>{sel && <Ic d="M5 12l5 5L20 7" s={14} />}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <p className="text-xs text-mut mb-2">A tus amigos les aparece la invitación en su Tuki con un botón para unirse, sin copiar ningún enlace. También puedes crear la sala sin invitar a nadie y compartir el enlace.</p>
+            <p className="text-xs text-mut mb-2">A cada invitado le aparece al instante en su Tuki, con un botón para unirse. No hace falta copiar ningún enlace.</p>
             <p className="h-5 text-sm text-neg">{rErr}</p>
             <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear sala</button>
           </form>
@@ -1504,7 +1498,17 @@ function App() {
             </div>
             <p className="text-sm text-mut mb-4"><span className="px-2 py-0.5 rounded-full bg-surf2 text-acc3 text-xs font-semibold mr-2">{room.priv ? "Privada" : "Pública"}</span>{room.priv ? "Tus amigos solicitan entrar y tú decides." : "Tus amigos pueden entrar directamente."}</p>
 
-            <div className="text-sm text-tx3 mb-1">Enlace para compartir</div>
+            <div className="flex items-baseline justify-between mb-2"><span className="text-sm font-semibold">Invitar amigos</span><span className="text-xs text-mut">les llega al instante</span></div>
+            <ul className="space-y-1 mb-5 max-h-48 overflow-y-auto">
+              {sortedFriends.map(f => { const inRoom = room.members.some(m => m.uid === f.uid), iv = room.invites.find(x => x.uid === f.uid), k2 = inRoom || (iv && iv.status === "joined") ? "in" : iv && iv.status === "pending" ? "pend" : "free"; return (
+                <li key={f.uid} className="flex items-center gap-3 p-2 rounded-xl">
+                  <span className="relative shrink-0"><Av u={f} cls="w-9 h-9" /><span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-surf ${dotCls(f)}`} /></span>
+                  <span className="flex-1 min-w-0"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className="block text-xs text-mut">{presOf(f) ? "Conectado" : "Desconectado"}</span></span>
+                  {k2 === "in" ? <span className="text-xs text-ok">En la sala</span> : k2 === "pend" ? <span className="text-xs text-mut">Enviada ✓</span> : <button onClick={() => inviteFriend(f)} className="px-3 py-1.5 rounded-lg text-sm bg-acc text-onacc font-semibold hover:bg-acc2">{iv && iv.status === "declined" ? "Reinvitar" : "Invitar"}</button>}
+                </li>); })}
+              {!friends.length && <li className="text-sm text-mut px-2 py-3">Agrega amigos desde el menú para invitarlos.</li>}
+            </ul>
+            <div className="text-sm text-tx3 mb-1">O comparte el enlace</div>
             <div className="flex items-center gap-2 mb-5">
               <div className="flex-1 min-w-0 truncate bg-ink border border-line rounded-xl px-4 py-2.5 text-sm">{room.url}</div>
               <button onClick={copyUrl} className="px-4 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Copiar</button>
@@ -1639,12 +1643,21 @@ function App() {
         </div>
       )}
 
-      {invIn.length > 0 && (
-        <div className="fixed z-[80] top-[max(0.75rem,env(safe-area-inset-top))] inset-x-3 sm:inset-x-auto sm:right-4 sm:w-[372px] space-y-2.5 pointer-events-none" role="region" aria-live="assertive" aria-label="Invitaciones a salas">
-          {invIn.slice(0, 3).map((iv, i) => <InviteCard key={iv.id} iv={iv} i={i} busy={invBusy} onJoin={() => respondInvite(iv, true)} onNo={() => respondInvite(iv, false)} />)}
-          {invIn.length > 3 && <div className="pointer-events-auto mx-auto w-fit px-3 py-1 rounded-full bg-surf2 border border-line2 text-xs text-tx3">y {invIn.length - 3} invitación{invIn.length - 3 > 1 ? "es" : ""} más</div>}
-        </div>
-      )}
+      {invIn.length > 0 && <div className="fixed z-[80] top-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-[22rem] space-y-3 pointer-events-none">{invIn.map(iv => (
+        <div key={iv.id} role="alertdialog" aria-label="Invitación a una sala" className="invin pointer-events-auto relative overflow-hidden rounded-3xl bg-surf2 border border-line2 p-4 shadow-2xl shadow-black/60">
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-acc via-acc3 to-nick" />
+          <div className="flex items-center gap-3">
+            <Av u={{ photo: iv.from.photo, h: iv.from.hue }} cls="w-12 h-12" />
+            <div className="min-w-0 flex-1"><div className="text-xs text-mut">Invitación para escuchar juntos</div><div className="text-sm truncate"><span className="font-semibold">{iv.from.name}</span> <span className="text-mut">#{iv.from.tag}</span> te invita</div></div>
+            <span className="eq flex items-end gap-0.5 h-5 text-acc" aria-hidden="true"><i /><i /><i /><i /></span>
+          </div>
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-ink/60 border border-line px-3 py-2"><Ic d={P.note} s={16} className="text-acc3 shrink-0" /><span className="truncate text-sm font-semibold">{iv.room.name}</span></div>
+          <div className="flex gap-2 mt-3">
+            <button disabled={!!joiningInv} onClick={() => respondInvite(iv, false)} className="flex-1 py-2.5 rounded-xl border border-line2 text-sm text-tx2 hover:bg-hov/5 disabled:opacity-60">Ahora no</button>
+            <button disabled={!!joiningInv} onClick={() => respondInvite(iv, true)} className="flex-[1.6] py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-60">{joiningInv === iv.id ? "Entrando…" : "Unirte a la sala"}</button>
+          </div>
+        </div>))}</div>}
+      {!online && <div role="status" className="fixed z-[70] top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-surf2 border border-line2 text-sm shadow-xl shadow-black/50 whitespace-nowrap"><span className="w-2 h-2 rounded-full bg-negb" />Sin conexión<button onClick={() => { setTab("off"); setModal("ajustes"); }} className="ml-1 px-3 py-1 rounded-full bg-acc text-onacc font-semibold hover:bg-acc2">Mi música</button></div>}
       {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
