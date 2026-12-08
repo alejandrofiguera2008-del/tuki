@@ -48,7 +48,7 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.8.0";
+const APP_VERSION = "0.9.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 // Si el instalador pesa mucho, súbelo a GitHub Releases y pega aquí su enlace completo (https://github.com/.../releases/download/.../Tuki-Setup.exe)
 const DL = { apk: "/tuki.apk", win: "" };
@@ -171,20 +171,21 @@ const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
 // Efectos de audio: velocidad (slowed / speed up), reverb y amplificador hasta 500 %
-const EQ0 = [["peaking", 200, 0, 1], ["peaking", 3000, 0, 1], ["highshelf", 10000, 0, 0.7]];
+// 4 filtros por estilo: [tipo, Hz, dB, Q]. El primero es la banda de graves / subgraves (32-125 Hz)
+const EQ0 = [["lowshelf", 125, 0, 0.7], ["peaking", 250, 0, 1], ["peaking", 3000, 0, 1], ["highshelf", 10000, 0, 0.7]];
 const FX = {
   none:   { r: 1,    wet: 0, eq: EQ0 },
-  // Slowed: limpia graves 150-250 Hz, rescata la voz (3-5 kHz) y devuelve aire en 10 kHz
-  slow:   { r: 0.85, wet: 0, eq: [["peaking", 200, -3, 1], ["peaking", 4000, 2, 1], ["highshelf", 10000, 2, 0.7]] },
-  // Speed up: refuerza 60-120 Hz, suaviza voz aguda (3-6 kHz) y baja platillos / "S" desde 8 kHz
-  fast:   { r: 1.25, wet: 0, eq: [["peaking", 90, 3, 0.9], ["peaking", 4500, -3, 0.8], ["highshelf", 8000, -3, 0.7]] },
-  // Slowed + Reverb: recorta 200-400 Hz, realza 3 kHz y la reverb va filtrada (pasa-altos 200 Hz, pasa-bajos 9 kHz)
-  reslow: { r: 0.85, wet: 1, eq: [["peaking", 300, -3, 0.9], ["peaking", 3000, 2, 1], ["highshelf", 10000, 0, 0.7]] },
+  // Slowed: +3 dB en subgraves (peso), limpia 150-250 Hz, rescata la voz (3-5 kHz) y devuelve aire en 10 kHz
+  slow:   { r: 0.85, wet: 0, eq: [["lowshelf", 125, 3, 0.7], ["peaking", 200, -3, 1], ["peaking", 4000, 2, 1], ["highshelf", 10000, 2, 0.7]] },
+  // Speed up: +4 dB en subgraves (recupera el golpe), suaviza voz aguda (3-6 kHz) y baja platillos / "S" desde 8 kHz
+  fast:   { r: 1.25, wet: 0, eq: [["lowshelf", 125, 4, 0.7], ["peaking", 250, 0, 1], ["peaking", 4500, -3, 0.8], ["highshelf", 8000, -3, 0.7]] },
+  // Slowed + Reverb: -3 dB en subgraves (la reverb no retumba), recorta 200-400 Hz, realza 3 kHz; reverb filtrada (pasa-altos 200 Hz, pasa-bajos 9 kHz)
+  reslow: { r: 0.85, wet: 1, eq: [["lowshelf", 125, -3, 0.7], ["peaking", 300, -3, 0.9], ["peaking", 3000, 2, 1], ["highshelf", 10000, 0, 0.7]] },
 };
 const FX_INFO = {
-  slow: "Graves más limpios (−3 dB en 200 Hz), voz con más presencia (+2 dB en 4 kHz) y un poco de aire en 10 kHz.",
-  fast: "Más golpe de bajo (+3 dB en 90 Hz), voz aguda suavizada (−3 dB en 4.5 kHz) y platillos y “S” más suaves (−3 dB desde 8 kHz).",
-  reslow: "Mezcla sin barro (−3 dB en 300 Hz, +2 dB en 3 kHz) y reverb limpia: sin graves bajo 200 Hz ni brillo metálico sobre 9 kHz.",
+  slow: "Más peso (+3 dB en graves y subgraves, 32-125 Hz), graves medios limpios (−3 dB en 200 Hz), voz con presencia (+2 dB en 4 kHz) y aire en 10 kHz.",
+  fast: "Recupera el golpe (+4 dB en graves y subgraves, 32-125 Hz), voz aguda suavizada (−3 dB en 4.5 kHz) y platillos y “S” más suaves (−3 dB desde 8 kHz).",
+  reslow: "La reverb no retumba (−3 dB en graves y subgraves, 32-125 Hz), mezcla sin barro (−3 dB en 300 Hz, +2 dB en 3 kHz) y reverb limpia: sin graves bajo 200 Hz ni brillo metálico sobre 9 kHz.",
 };
 const makeImpulse = (ctx, sec = 3, decay = 2.6) => { const len = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, len, ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); } return b; };
 const FxPanel = ({ fx, setFx, boost, setBoost, isYt, isLoc, full }) => {
@@ -1048,8 +1049,8 @@ function App() {
         const eq = EQ0.map(c => mk(c[0], c[1], c[2], c[3])), rhp = mk("highpass", 200, 0, 0.7), rlp = mk("lowpass", 9000, 0, 0.7);
         conv.buffer = makeImpulse(ctx);
         comp.threshold.value = 0; comp.knee.value = 12; comp.ratio.value = 1; comp.attack.value = 0.003; comp.release.value = 0.25;
-        src.connect(eq[0]); eq[0].connect(eq[1]); eq[1].connect(eq[2]);
-        eq[2].connect(dry); eq[2].connect(conv); conv.connect(rhp); rhp.connect(rlp); rlp.connect(wet);
+        const last = eq.reduce((x, y) => { x.connect(y); return y; }, src);
+        last.connect(dry); last.connect(conv); conv.connect(rhp); rhp.connect(rlp); rlp.connect(wet);
         dry.connect(amp); wet.connect(amp); amp.connect(comp); comp.connect(ctx.destination);
         fxEng.current = { ctx, el, dry, wet, amp, eq, comp };
       } catch (e) { fxEng.current = { fail: true }; }
