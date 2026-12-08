@@ -263,7 +263,7 @@ function App() {
   const [dm, setDm] = useState(null);
   const [dms, setDms] = useState({});
   const [dmDraft, setDmDraft] = useState("");
-  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [online, setOnline] = useState(navigator.onLine), [installEv, setInstallEv] = useState(null);
+  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [netOn, setNetOn] = useState(navigator.onLine), [installEv, setInstallEv] = useState(null);
   const [delF, setDelF] = useState(null);
   const dmEnd = useRef(null);
   const [room, setRoom] = useState(null);
@@ -802,7 +802,7 @@ function App() {
   // ===== PWA / SIN CONEXIÓN =====
   useEffect(() => { try { localStorage.setItem("tuki.loc", JSON.stringify(loc)); } catch (e) {} }, [loc]);
   useEffect(() => {
-    const on = () => setOnline(true), off = () => setOnline(false), bip = (e) => { e.preventDefault(); setInstallEv(e); }, ins = () => setInstallEv(null);
+    const on = () => setNetOn(true), off = () => setNetOn(false), bip = (e) => { e.preventDefault(); setInstallEv(e); }, ins = () => setInstallEv(null);
     addEventListener("online", on); addEventListener("offline", off); addEventListener("beforeinstallprompt", bip); addEventListener("appinstalled", ins);
     if (location.search.includes("offline=1")) { setTab("off"); setModal("ajustes"); }
     return () => { removeEventListener("online", on); removeEventListener("offline", off); removeEventListener("beforeinstallprompt", bip); removeEventListener("appinstalled", ins); };
@@ -1391,8 +1391,8 @@ function App() {
               {tab === "off" && (
                 <div>
                   <div className="flex items-center gap-3 mb-4 rounded-2xl bg-surf2 border border-line p-3">
-                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${online ? "bg-ok" : "bg-negb"}`} />
-                    <span className="flex-1 min-w-0 text-sm">{online ? "Con conexión" : "Sin conexión · lo guardado sigue sonando"}</span>
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${netOn ? "bg-ok" : "bg-negb"}`} />
+                    <span className="flex-1 min-w-0 text-sm">{netOn ? "Con conexión" : "Sin conexión · lo guardado sigue sonando"}</span>
                     {installEv ? <button onClick={installApp} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar app</button>
                       : (matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? <span className="text-xs text-ok">App instalada</span>
                       : <span className="text-xs text-mut text-right">Menú del navegador → Instalar</span>}
@@ -1657,7 +1657,7 @@ function App() {
             <button disabled={!!joiningInv} onClick={() => respondInvite(iv, true)} className="flex-[1.6] py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-60">{joiningInv === iv.id ? "Entrando…" : "Unirte a la sala"}</button>
           </div>
         </div>))}</div>}
-      {!online && <div role="status" className="fixed z-[70] top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-surf2 border border-line2 text-sm shadow-xl shadow-black/50 whitespace-nowrap"><span className="w-2 h-2 rounded-full bg-negb" />Sin conexión<button onClick={() => { setTab("off"); setModal("ajustes"); }} className="ml-1 px-3 py-1 rounded-full bg-acc text-onacc font-semibold hover:bg-acc2">Mi música</button></div>}
+      {!netOn && <div role="status" className="fixed z-[70] top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-surf2 border border-line2 text-sm shadow-xl shadow-black/50 whitespace-nowrap"><span className="w-2 h-2 rounded-full bg-negb" />Sin conexión<button onClick={() => { setTab("off"); setModal("ajustes"); }} className="ml-1 px-3 py-1 rounded-full bg-acc text-onacc font-semibold hover:bg-acc2">Mi música</button></div>}
       {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
