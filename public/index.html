@@ -50,7 +50,8 @@ const { useState, useEffect, useLayoutEffect, useRef } = React;
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
 const APP_VERSION = "0.7.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
-const DL = { apk: "/tuki.apk", win: "/tuki-setup.exe" };
+// Si el instalador pesa mucho, súbelo a GitHub Releases y pega aquí su enlace completo (https://github.com/.../releases/download/.../Tuki-Setup.exe)
+const DL = { apk: "/tuki.apk", win: "" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
 let ICON_SCALE = 1;
 const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
@@ -772,7 +773,7 @@ function App() {
   useEffect(() => {
     if (isStandalone) { try { localStorage.setItem("tuki.haveApp", "1"); } catch (e) {} return; }
     // ¿existen los instaladores en el servidor? (un HEAD; si el servidor devuelve la página, no cuenta)
-    const probe = (u) => fetch(u, { method: "HEAD", cache: "no-store" }).then(r => r.ok && !/text\/html/i.test(r.headers.get("content-type") || "")).catch(() => false);
+    const probe = (u) => !u ? Promise.resolve(false) : /^https?:\/\//i.test(u) && u.indexOf(location.origin) !== 0 ? Promise.resolve(true) : fetch(u, { method: "HEAD", cache: "no-store" }).then(r => r.ok && !/text\/html/i.test(r.headers.get("content-type") || "")).catch(() => false);
     Promise.all([probe(DL.apk), probe(DL.win)]).then(([apk, win]) => setDlFiles({ apk, win }));
     try { if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(l => { if (l && l.length) markHave(); }).catch(() => {}); } catch (e) {}
     const ins = () => markHave(); addEventListener("appinstalled", ins);
@@ -2104,7 +2105,7 @@ function App() {
                   {!dlFiles.apk && !(installEv && isAndroid) && <p className="text-xs text-mut">{isAndroid ? "Abre Tuki en Chrome, toca el menú ⋮ y elige “Instalar app”." : "Abre este mismo enlace desde Chrome en tu teléfono Android y vuelve a tocar “Descargar app”."}</p>}
                 </DlCard>,
                 win: <DlCard key="win" ic="💻" title="Windows" sub="Computadora · app de escritorio" rec={!isAndroid && !isIOS}>
-                  {dlFiles.win && <a href={DL.win} download className={dlBtn}>Descargar para Windows (.exe)</a>}
+                  {dlFiles.win && <a href={DL.win} download rel="noopener" className={dlBtn}>Descargar para Windows (.exe)</a>}
                   {dlFiles.win && <p className="text-xs text-mut">Se queda en la bandeja del sistema y sigue sonando en segundo plano, con las teclas multimedia del teclado.</p>}
                   {installEv && !isAndroid && !isIOS && <button onClick={installApp} className={dlBtn + " w-full"}>Instalar en Windows</button>}
                   {!dlFiles.win && !(installEv && !isAndroid && !isIOS) && <p className="text-xs text-mut">Abre Tuki en <b className="text-hi">Chrome</b> o <b className="text-hi">Edge</b> desde tu PC. Toca el ícono de instalar al final de la barra de direcciones, o el menú ⋯ → Aplicaciones → Instalar este sitio como aplicación.</p>}
