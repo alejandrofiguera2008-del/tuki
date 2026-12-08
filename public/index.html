@@ -48,10 +48,10 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.7.0";
+const APP_VERSION = "0.8.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 // Si el instalador pesa mucho, súbelo a GitHub Releases y pega aquí su enlace completo (https://github.com/.../releases/download/.../Tuki-Setup.exe)
-const DL = { apk: "/tuki.apk", win: "https://github.com/alejandrofiguera2008-del/tuki/releases/download/moneymakerssssss/tuki-setup.exe" };
+const DL = { apk: "/tuki.apk", win: "" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
 let ICON_SCALE = 1;
 const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
@@ -171,13 +171,27 @@ const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
 // Efectos de audio: velocidad (slowed / speed up), reverb y amplificador hasta 500 %
-const FX = { none: { r: 1, wet: 0 }, slow: { r: 0.85, wet: 0 }, fast: { r: 1.25, wet: 0 }, reslow: { r: 0.85, wet: 1 } };
+const EQ0 = [["peaking", 200, 0, 1], ["peaking", 3000, 0, 1], ["highshelf", 10000, 0, 0.7]];
+const FX = {
+  none:   { r: 1,    wet: 0, eq: EQ0 },
+  // Slowed: limpia graves 150-250 Hz, rescata la voz (3-5 kHz) y devuelve aire en 10 kHz
+  slow:   { r: 0.85, wet: 0, eq: [["peaking", 200, -3, 1], ["peaking", 4000, 2, 1], ["highshelf", 10000, 2, 0.7]] },
+  // Speed up: refuerza 60-120 Hz, suaviza voz aguda (3-6 kHz) y baja platillos / "S" desde 8 kHz
+  fast:   { r: 1.25, wet: 0, eq: [["peaking", 90, 3, 0.9], ["peaking", 4500, -3, 0.8], ["highshelf", 8000, -3, 0.7]] },
+  // Slowed + Reverb: recorta 200-400 Hz, realza 3 kHz y la reverb va filtrada (pasa-altos 200 Hz, pasa-bajos 9 kHz)
+  reslow: { r: 0.85, wet: 1, eq: [["peaking", 300, -3, 0.9], ["peaking", 3000, 2, 1], ["highshelf", 10000, 0, 0.7]] },
+};
+const FX_INFO = {
+  slow: "Graves más limpios (−3 dB en 200 Hz), voz con más presencia (+2 dB en 4 kHz) y un poco de aire en 10 kHz.",
+  fast: "Más golpe de bajo (+3 dB en 90 Hz), voz aguda suavizada (−3 dB en 4.5 kHz) y platillos y “S” más suaves (−3 dB desde 8 kHz).",
+  reslow: "Mezcla sin barro (−3 dB en 300 Hz, +2 dB en 3 kHz) y reverb limpia: sin graves bajo 200 Hz ni brillo metálico sobre 9 kHz.",
+};
 const makeImpulse = (ctx, sec = 3, decay = 2.6) => { const len = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, len, ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); } return b; };
 const FxPanel = ({ fx, setFx, boost, setBoost, isYt, isLoc, full }) => {
   const real = isYt || isLoc;
-  const chips = [["slow", "Slowed", "0.85×", false], ["fast", "Speed up", "1.25×", false], ["reslow", "Reverb + Slowed", "0.85× + eco", true]];
-  const note = isYt ? "En YouTube solo cambia la velocidad (el tono no cambia). El reverb y el amplificador no están disponibles."
-    : isLoc && !full ? "Descarga la canción (ícono de descarga) para usar el reverb y el amplificador."
+  const chips = [["slow", "Slowed", "0.85×", false], ["fast", "Speed up", "1.25×", false], ["reslow", "Slowed + Reverb", "0.85× + eco", true]];
+  const note = isYt ? "En YouTube solo cambia la velocidad (el tono no cambia). El ecualizador, el reverb y el amplificador no están disponibles."
+    : isLoc && !full ? "Descarga la canción (ícono de descarga) para usar el ecualizador, el reverb y el amplificador."
     : !real ? "Las canciones de ejemplo no tienen efectos." : "";
   return (
     <div className="w-full max-w-md rounded-2xl bg-surf/80 border border-line p-3 text-left" role="group" aria-label="Efectos de audio">
@@ -197,6 +211,9 @@ const FxPanel = ({ fx, setFx, boost, setBoost, isYt, isLoc, full }) => {
         <input id="amp" type="range" min="100" max="500" step="25" value={Math.round(boost * 100)} disabled={!full} onChange={e => setBoost(+e.target.value / 100)} style={{ "--p": `${(boost - 1) / 4 * 100}%` }} className="slim flex-1 min-w-0" aria-label="Amplificador de volumen" />
         <span className={`w-12 text-right text-sm tabular-nums ${boost > 2 ? "text-neg" : "text-tx2"}`}>{Math.round(boost * 100)}%</span>
       </div>
+      {fx !== "none" && real && (
+        <p className="mt-3 text-xs text-tx3" aria-live="polite"><b className="text-acc3">{(chips.find(c => c[0] === fx) || [])[1]}:</b> {full ? FX_INFO[fx] : "se aplica solo la velocidad y el tono; el ecualizador y el reverb necesitan la canción descargada."}</p>
+      )}
       {boost > 1.5 && full && <p className="mt-2 text-xs text-neg">Volumen muy alto: baja el volumen del equipo antes de subirlo y cuida tus oídos y tus bocinas.</p>}
       {note && <p className="mt-2 text-xs text-mut">{note}</p>}
     </div>
@@ -1027,10 +1044,14 @@ function App() {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error("sin audio");
         const ctx = new AC(), el = new Audio(), src = ctx.createMediaElementSource(el);
         const dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver(), amp = ctx.createGain(), comp = ctx.createDynamicsCompressor();
+        const mk = (t, f, g, q) => { const n = ctx.createBiquadFilter(); n.type = t; n.frequency.value = f; n.gain.value = g; n.Q.value = q; return n; };
+        const eq = EQ0.map(c => mk(c[0], c[1], c[2], c[3])), rhp = mk("highpass", 200, 0, 0.7), rlp = mk("lowpass", 9000, 0, 0.7);
         conv.buffer = makeImpulse(ctx);
-        comp.threshold.value = -10; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.25;
-        src.connect(dry); src.connect(conv); conv.connect(wet); dry.connect(amp); wet.connect(amp); amp.connect(comp); comp.connect(ctx.destination);
-        fxEng.current = { ctx, el, dry, wet, amp };
+        comp.threshold.value = 0; comp.knee.value = 12; comp.ratio.value = 1; comp.attack.value = 0.003; comp.release.value = 0.25;
+        src.connect(eq[0]); eq[0].connect(eq[1]); eq[1].connect(eq[2]);
+        eq[2].connect(dry); eq[2].connect(conv); conv.connect(rhp); rhp.connect(rlp); rlp.connect(wet);
+        dry.connect(amp); wet.connect(amp); amp.connect(comp); comp.connect(ctx.destination);
+        fxEng.current = { ctx, el, dry, wet, amp, eq, comp };
       } catch (e) { fxEng.current = { fail: true }; }
     }
     const e = fxEng.current; return e && !e.fail ? e.el : elPlain.current;
@@ -1039,7 +1060,10 @@ function App() {
     const P = FX[fx] || FX.none, el = locAud.current;
     if (el) { try { el.defaultPlaybackRate = P.r; el.playbackRate = P.r; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false; } catch (e) {} }
     const e = fxEng.current;
-    if (e && !e.fail) { const t = e.ctx.currentTime; e.wet.gain.setTargetAtTime(P.wet * 0.55, t, 0.05); e.dry.gain.setTargetAtTime(P.wet ? 0.8 : 1, t, 0.05); e.amp.gain.setTargetAtTime(Math.max(0, vol / 100) * boost, t, 0.05); }
+    if (e && !e.fail) { const t = e.ctx.currentTime; e.wet.gain.setTargetAtTime(P.wet * 0.5, t, 0.05); e.dry.gain.setTargetAtTime(P.wet ? 0.85 : 1, t, 0.05); e.amp.gain.setTargetAtTime(Math.max(0, vol / 100) * boost, t, 0.05);
+      P.eq.forEach((c, i) => { const f = e.eq[i]; if (!f) return; try { f.type = c[0]; } catch (x) {} f.frequency.setTargetAtTime(c[1], t, 0.05); f.gain.setTargetAtTime(c[2], t, 0.05); f.Q.setTargetAtTime(c[3], t, 0.05); });
+      const lim = boost > 1 || fx !== "none";   // limitador solo cuando hace falta (amplificador o efectos), para no tocar tu música normal
+      e.comp.threshold.setTargetAtTime(lim ? -10 : 0, t, 0.05); e.comp.ratio.setTargetAtTime(lim ? 8 : 1, t, 0.05); }
     const yp = ytRef.current;
     if (isYt && yp && ytReady.current && yp.setPlaybackRate) {
       try { const rs = (yp.getAvailablePlaybackRates && yp.getAvailablePlaybackRates()) || [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]; yp.setPlaybackRate(rs.reduce((bst, x) => Math.abs(x - P.r) < Math.abs(bst - P.r) ? x : bst, rs[0])); } catch (e2) {}
