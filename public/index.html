@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#12101a">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Tuki"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="/icon-192.png">
-<script>if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));</script>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script>if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"}).catch(()=>{}));</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎧</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
@@ -24,6 +24,9 @@
   html,body,#root{height:100%}
   body{margin:0;background:rgb(var(--ink));font-family:'Bricolage Grotesque',system-ui,sans-serif;color:rgb(var(--tx))}
   button{cursor:pointer}
+  html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+  button,a,input{touch-action:manipulation}
+  @media (display-mode:standalone){body{-webkit-user-select:none;user-select:none}input,textarea{-webkit-user-select:text;user-select:text}}
   .slim{-webkit-appearance:none;appearance:none;height:4px;border-radius:2px;background:linear-gradient(to right,rgb(var(--acc)) var(--p,0%),rgb(var(--line2)) var(--p,0%));cursor:pointer}
   .slim::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:rgb(var(--hi))}
   .slim::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;background:rgb(var(--hi))}
@@ -45,7 +48,7 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "0.2.0";
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
 let ICON_SCALE = 1;
 const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
@@ -634,6 +637,13 @@ function App() {
     } catch (er) { say("Jamendo no permitió la descarga desde el navegador. Ábrela desde su página."); if (s.page) window.open(s.page, "_blank", "noopener"); }
     setDlBusy(b => { const n = { ...b }; delete n[s.id]; return n; });
   };
+  const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const [instOff, setInstOff] = useState(() => { try { return Date.now() < Number(localStorage.getItem("tuki.instOff") || 0); } catch (e) { return false; } });
+  const [iosHelp, setIosHelp] = useState(false);
+  const snoozeInstall = () => { setInstOff(true); try { localStorage.setItem("tuki.instOff", String(Date.now() + 7 * 864e5)); } catch (e) {} };
+  const askInstall = () => { if (installEv) installApp(); else if (isIOS) setIosHelp(true); else say("Abre el menú del navegador y elige “Instalar app”"); };
+  const showInstallBar = !!acct && !isStandalone && !instOff && (!!installEv || isIOS);
   const installApp = async () => { if (!installEv) return; installEv.prompt(); try { await installEv.userChoice; } catch (e) {} setInstallEv(null); };
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
   const addFriend = async (e) => {
@@ -1193,6 +1203,7 @@ function App() {
             </ul>
           )}
           {[["Amigos", P.users, () => { setFTab(reqIn.length ? "solicitudes" : "amigos"); setModal("amigos"); }, reqIn.length], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
+          {!isStandalone && (installEv || isIOS) && navBtn(["Instalar Tuki", P.download, askInstall])}
         </div>
         <div className="absolute bottom-0 left-0 right-0 px-5 text-xs text-mut2" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>tuki v{APP_VERSION}</div>
       </nav>
@@ -1452,8 +1463,8 @@ function App() {
                   <div className="flex items-center gap-3 mb-4 rounded-2xl bg-surf2 border border-line p-3">
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${netOn ? "bg-ok" : "bg-negb"}`} />
                     <span className="flex-1 min-w-0 text-sm">{netOn ? "Con conexión" : "Sin conexión · lo guardado sigue sonando"}</span>
-                    {installEv ? <button onClick={installApp} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar app</button>
-                      : (matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? <span className="text-xs text-ok">App instalada</span>
+                    {installEv || (isIOS && !isStandalone) ? <button onClick={askInstall} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar app</button>
+                      : isStandalone ? <span className="text-xs text-ok">App instalada</span>
                       : <span className="text-xs text-mut text-right">Menú del navegador → Instalar</span>}
                   </div>
                   <div className="mb-5">
@@ -1771,6 +1782,23 @@ function App() {
         </div>))}</div>}
       {!netOn && <div role="status" className="fixed z-[70] top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-surf2 border border-line2 text-sm shadow-xl shadow-black/50 whitespace-nowrap"><span className="w-2 h-2 rounded-full bg-negb" />Sin conexión<button onClick={() => { setTab("off"); setModal("ajustes"); }} className="ml-1 px-3 py-1 rounded-full bg-acc text-onacc font-semibold hover:bg-acc2">Mi música</button></div>}
       {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
+      {showInstallBar && !modal && <div role="region" aria-label="Instalar Tuki" className="fixed z-[72] left-3 right-3 sm:left-auto sm:right-4 sm:w-[22rem] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 shadow-2xl shadow-black/60" style={{ bottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}>
+        <img src="/icon-192.png" alt="" className="w-11 h-11 rounded-xl shrink-0" />
+        <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Instala Tuki</span><span className="block text-xs text-mut">Ábrela como una app, a pantalla completa</span></span>
+        <button onClick={snoozeInstall} className="px-2 py-1.5 text-xs text-mut hover:text-tx2">Luego</button>
+        <button onClick={askInstall} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar</button>
+      </div>}
+      {iosHelp && <div className="fixed inset-0 z-[90] grid place-items-end sm:place-items-center bg-black/60 p-4" onClick={() => setIosHelp(false)}>
+        <div className="w-full max-w-sm rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Instalar en iPhone o iPad">
+          <h3 className="font-bold text-lg">Instalar Tuki en tu iPhone</h3>
+          <ol className="mt-3 space-y-2 text-sm text-tx2 list-decimal pl-5">
+            <li>Abre esta página en <b className="text-hi">Safari</b>.</li>
+            <li>Toca el botón <b className="text-hi">Compartir</b> (el cuadrado con la flecha hacia arriba).</li>
+            <li>Elige <b className="text-hi">Añadir a pantalla de inicio</b> y toca <b className="text-hi">Añadir</b>.</li>
+          </ol>
+          <button onClick={() => { setIosHelp(false); snoozeInstall(); }} className="mt-4 w-full py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Entendido</button>
+        </div>
+      </div>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
   );

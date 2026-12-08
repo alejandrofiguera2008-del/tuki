@@ -1,18 +1,40 @@
-// Tuki · service worker. Sube la versión para forzar actualización.
-const V = "tuki-v1", SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+// Tuki · service worker: la app abre al instante y también sin conexión.
+// Los datos en vivo (Supabase, YouTube, audio) nunca se guardan aquí.
+const VER = "tuki-v2";
+const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 const CDN = ["cdn.jsdelivr.net", "cdn.tailwindcss.com", "fonts.googleapis.com", "fonts.gstatic.com"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting())); });
-self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
-self.addEventListener("fetch", e => {
-  const r = e.request; if (r.method !== "GET") return;
-  const u = new URL(r.url), same = u.origin === self.location.origin;
-  if (!same && !CDN.includes(u.hostname)) return; // Supabase, YouTube y APIs siempre van directo a la red
-  if (r.mode === "navigate") { // la app abre aunque no haya internet
-    e.respondWith(fetch(r).then(res => { const c = res.clone(); caches.open(V).then(x => x.put("/index.html", c)); return res; }).catch(() => caches.match("/index.html").then(m => m || caches.match("/"))));
+
+self.addEventListener("install", (e) => {
+  e.waitUntil(caches.open(VER).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (e) => {
+  e.waitUntil(
+    caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VER).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+
+  // Abrir la app (incluye enlaces ?sala=CODIGO): red primero, y sin conexión la última versión guardada
+  if (req.mode === "navigate") {
+    e.respondWith(
+      fetch(req).then((res) => { const cp = res.clone(); caches.open(VER).then((c) => c.put("/", cp)); return res; })
+        .catch(() => caches.match("/"))
+    );
     return;
   }
-  e.respondWith(caches.open(V).then(c => c.match(r).then(hit => {
-    const net = fetch(r).then(res => { if (res && (res.ok || res.type === "opaque")) c.put(r, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
-  })));
+
+  // Archivos propios y librerías: se sirven de caché y se actualizan por detrás
+  if (url.origin === location.origin || CDN.includes(url.hostname)) {
+    e.respondWith(
+      caches.open(VER).then((c) => c.match(req).then((hit) => {
+        const net = fetch(req).then((res) => { if (res && (res.ok || res.type === "opaque")) c.put(req, res.clone()); return res; }).catch(() => hit);
+        return hit || net;
+      }))
+    );
+  }
 });

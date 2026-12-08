@@ -1,16 +1,19 @@
 {
+  "id": "/",
   "name": "Tuki · música en sala",
   "short_name": "Tuki",
-  "description": "Escucha música en grupo, en tiempo real, y lleva tus archivos de audio sin conexión.",
+  "description": "Escucha música sincronizada con tus amigos en salas privadas.",
   "lang": "es",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#12101a",
   "theme_color": "#12101a",
+  "categories": ["music", "social", "entertainment"],
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
-  ],
-  "shortcuts": [{ "name": "Música sin conexión", "url": "/?offline=1", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }]
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }
