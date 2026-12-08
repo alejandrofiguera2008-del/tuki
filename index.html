@@ -4,10 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tuki · música en sala</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#12101a">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tuki"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<script>if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎧</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script>tailwind.config={theme:{extend:{colors:Object.fromEntries("ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg".split(" ").map(n=>[n,`rgb(var(--${n}) / <alpha-value>)`]))}}}</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
@@ -24,7 +31,11 @@
   button:focus-visible,input:focus-visible{outline:2px solid rgb(var(--acc));outline-offset:2px}
   .spin{animation:spin 24s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
-  @media (prefers-reduced-motion:reduce){.spin{animation:none}*{transition:none!important}}
+  @media (prefers-reduced-motion:reduce){.spin,.invin,.eq i{animation:none}*{transition:none!important}}
+  .eq i{display:block;width:3px;height:100%;background:currentColor;border-radius:2px;transform-origin:bottom;animation:eq .9s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}
+  @keyframes eq{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+  @keyframes invin{from{opacity:0;transform:translateY(-14px) scale(.96)}to{opacity:1;transform:none}}
+  .invin{animation:invin .45s cubic-bezier(.2,.9,.3,1.1)}
   ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgb(var(--line));border-radius:3px}
 </style>
 </head>
@@ -32,6 +43,8 @@
 <div id="root"></div>
 <script type="text/babel">
 const { useState, useEffect, useLayoutEffect, useRef } = React;
+// Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
+const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
 const APP_VERSION = "0.1.0";
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
 let ICON_SCALE = 1;
@@ -66,7 +79,31 @@ const Sw = ({ on, set, label, hint, extra }) => (
 );
 const inp = "w-full bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2";
 const lab = "block text-sm text-tx3 mb-1";
-const DEMO_USER = { email: "pana@gmail.com", name: "Pana", id: "TUKI", pass: "tuki1234", h: 265 };
+const Badge = ({ n, cls = "" }) => <span className={`min-w-[18px] h-[18px] px-1 rounded-full bg-negb text-onneg text-[11px] font-bold leading-none grid place-items-center ${cls}`} aria-label={`${n} sin leer`}>{n > 99 ? "99+" : n}</span>;
+// ===== CUENTAS (Supabase) =====
+// Pega aquí los datos de tu proyecto: Supabase → Project Settings → API.
+const SUPABASE_URL = "https://vbypnbdemekhpufmwzbe.supabase.co";      // ej: "https://abcdxyz.supabase.co"
+const SUPABASE_ANON_KEY = "sb_publishable_YxAbyTbZVX5q_ArLOPrw4g_IUu0HN66"; // clave "publishable" (nunca pongas la secret ni la service_role)
+// Redes para entrar. Deja solo las que activaste en Supabase → Authentication → Providers.
+const AUTH_PROVIDERS = [["google", "Google"], ["discord", "Discord"]];
+const sb = (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
+const REDIRECT = window.location.origin + window.location.pathname;
+// Enlace de sala (?sala=CODIGO): se guarda para unirse apenas haya sesión (el login recarga la página)
+try { const c = new URLSearchParams(location.search).get("sala"); if (c) { localStorage.setItem("tuki.join", c.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12)); history.replaceState(null, "", location.pathname); } } catch (e) {}
+const sigOf = (q, i, p) => q.map(x => x.id).join(",") + "|" + i + "|" + p;
+const NO_SB = "Falta conectar la base de datos. Revisa SUPABASE_URL y SUPABASE_ANON_KEY en el código.";
+const toAcct = (p, u) => ({ uid: p.id, email: u.email || "", name: p.name, id: p.tag, h: p.hue, photo: p.photo, nameAt: p.name_changed_at ? new Date(p.name_changed_at).getTime() : 0, hasPw: ((u.app_metadata || {}).providers || []).includes("email") });
+const authErr = (e) => {
+  const m = ((e && e.message) || "").toLowerCase();
+  if (m.includes("invalid login")) return "Correo o contraseña incorrectos";
+  if (m.includes("not confirmed")) return "Primero confirma tu correo: te enviamos un enlace";
+  if (m.includes("already registered")) return "Ya existe una cuenta con ese correo";
+  if (m.includes("rate limit") || m.includes("too many") || (e && e.status === 429)) return "Demasiados intentos. Espera unos minutos";
+  if (m.includes("password") && (m.includes("least") || m.includes("weak"))) return "La contraseña es demasiado débil";
+  if (m.includes("same password") || m.includes("different from the old")) return "La nueva contraseña debe ser distinta a la actual";
+  if (m.includes("fetch") || m.includes("network")) return "Sin conexión. Revisa tu internet";
+  return "No se pudo completar. Inténtalo de nuevo";
+};
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
 const chip = (on) => `flex-1 py-2.5 rounded-xl border text-sm transition-colors ${on ? "bg-acc text-onacc border-transparent font-semibold" : "border-line bg-ink text-tx2 hover:bg-surf2"}`;
@@ -103,14 +140,66 @@ const CATALOG = [
   { id: 7, t: "Carretera vieja", a: "Rafa Beltrán", d: "4:22", h: 295 },
   { id: 8, t: "Madrugada", a: "Lía Montero", d: "3:09", h: 230 },
 ];
-const art = (h) => ({ background: `radial-gradient(circle at 30% 25%, hsl(${h} 85% 68%), hsl(${(h + 50) % 360} 70% 38%) 55%, hsl(${(h + 100) % 360} 60% 16%))` });
-const secs = (d) => { const [m, s] = d.split(":"); return +m * 60 + +s; };
+const art0 = (h) => ({ background: `radial-gradient(circle at 30% 25%, hsl(${h} 85% 68%), hsl(${(h + 50) % 360} 70% 38%) 55%, hsl(${(h + 100) % 360} 60% 16%))` });
+const art = (x) => (x && typeof x === "object") ? (x.th ? { backgroundImage: `url(${x.th})`, backgroundSize: "cover", backgroundPosition: "center", backgroundColor: "rgb(var(--surf2))" } : art0(x.h)) : art0(x);
+const secs = (d) => (d || "").split(":").reduce((a, x) => a * 60 + (+x || 0), 0);
+const isoDur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ""); if (!m) return ""; const h = +m[1] || 0, mi = +m[2] || 0, sc = +m[3] || 0; const z = (n) => String(n).padStart(2, "0"); return h ? `${h}:${z(mi)}:${z(sc)}` : `${mi}:${z(sc)}`; };
+const decodeHtml = (t) => { const e = document.createElement("textarea"); e.innerHTML = t || ""; return e.value; };
+const hueOf = (id) => { let n = 0; for (const c of String(id)) n = (n * 31 + c.charCodeAt(0)) % 360; return n; };
+const idb = (m, fn) => new Promise((res, rej) => { const o = indexedDB.open("tuki-offline", 1); o.onupgradeneeded = () => o.result.createObjectStore("audio"); o.onerror = () => rej(o.error); o.onsuccess = () => { const t = o.result.transaction("audio", m), r = fn(t.objectStore("audio")); t.oncomplete = () => res(r.result); t.onerror = () => rej(t.error); }; });
+const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb("readonly", x => x.get(k)), idbDel = (k) => idb("readwrite", x => x.delete(k));
+const REG = ls("tuki.reg", {});
+const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
+const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
+let ytP = null;
+const loadYT = () => ytP || (ytP = new Promise((res, rej) => {
+  if (window.YT && window.YT.Player) { res(window.YT); return; }
+  const prev = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => { if (prev) prev(); res(window.YT); };
+  const sc = document.createElement("script"); sc.src = "https://www.youtube.com/iframe_api"; sc.async = true;
+  sc.onerror = () => { ytP = null; rej(new Error("yt")); };
+  document.head.appendChild(sc);
+}));
 const fmt = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, "0")}`;
 
-function SearchBox({ onAdd, big, queueIds }) {
+function SearchBox({ onAdd, onPlay, big, queueIds }) {
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(false);
-  const res = q.trim() ? CATALOG.filter(c => (c.t + c.a).toLowerCase().includes(q.toLowerCase())) : (focus ? CATALOG.slice(0, 4) : []);
+  const [yres, setYres] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const cache = useRef({});
+  useEffect(() => {
+    const term = q.trim();
+    if (!term || !YOUTUBE_API_KEY) { setYres(null); setBusy(false); setNote(""); return; }
+    if (cache.current[term]) { setYres(cache.current[term]); setBusy(false); setNote(""); return; }
+    setYres(null); setNote(""); setBusy(true);
+    const ctl = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const sr = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoCategoryId=10&maxResults=8&q=${encodeURIComponent(term)}&key=${YOUTUBE_API_KEY}`, { signal: ctl.signal });
+        if (!sr.ok) throw new Error("search " + sr.status);
+        const items = ((await sr.json()).items || []).filter(i => i.id && i.id.videoId);
+        const dur = {};
+        if (items.length) {
+          try {
+            const vr = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id=${items.map(i => i.id.videoId).join(",")}&key=${YOUTUBE_API_KEY}`, { signal: ctl.signal });
+            if (vr.ok) ((await vr.json()).items || []).forEach(v => { dur[v.id] = isoDur(v.contentDetails.duration); });
+          } catch (e) { if (e.name === "AbortError") throw e; }
+        }
+        const out = items.map(i => ({ id: i.id.videoId, t: decodeHtml(i.snippet.title), a: decodeHtml(i.snippet.channelTitle), th: ((i.snippet.thumbnails.medium || i.snippet.thumbnails.default) || {}).url, d: dur[i.id.videoId] || "", h: hueOf(i.id.videoId), yt: true }));
+        cache.current[term] = out; setYres(out); setNote("");
+      } catch (e) {
+        if (e.name !== "AbortError") { setYres(null); setNote("No se pudo buscar en YouTube. Mostrando resultados de ejemplo."); }
+      } finally { if (!ctl.signal.aborted) setBusy(false); }
+    }, 500);
+    return () => { clearTimeout(t); ctl.abort(); };
+  }, [q]);
+  const term = q.trim();
+  const useYt = !!(YOUTUBE_API_KEY && term);
+  const local = term ? CATALOG.filter(c => (c.t + c.a).toLowerCase().includes(term.toLowerCase())) : (focus ? CATALOG.slice(0, 4) : []);
+  const res = useYt ? (yres || (note ? local : [])) : local;
+  const status = useYt && !yres && busy ? "Buscando en YouTube…" : (useYt && yres && yres.length === 0 ? "No hay resultados en YouTube" : "");
   return (
     <div className="relative w-full">
       <div className={`flex items-center gap-3 rounded-2xl bg-surf border border-line focus-within:border-acc transition-colors ${big ? "px-5 py-4" : "px-4 py-3"}`}>
@@ -118,16 +207,20 @@ function SearchBox({ onAdd, big, queueIds }) {
         <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}
           placeholder="Busca una canción, artista o álbum" className="w-full bg-transparent outline-none placeholder:text-mut2 text-[15px]" />
       </div>
-      {res.length > 0 && (
-        <ul className="absolute z-30 mt-2 w-full rounded-2xl bg-surf border border-line shadow-2xl shadow-black/50 overflow-hidden">
+      {(res.length > 0 || status || note) && (
+        <ul className="absolute z-30 mt-2 w-full max-h-[60vh] overflow-y-auto rounded-2xl bg-surf border border-line shadow-2xl shadow-black/50 text-left">
+          {status && <li className="px-4 py-3 text-sm text-mut">{status}</li>}
+          {note && <li className="px-4 py-2 text-xs text-mut border-b border-line">{note}</li>}
           {res.map(r => (
             <li key={r.id}>
-              <button onMouseDown={e => e.preventDefault()} onClick={() => { onAdd(r); setQ(""); }}
-                className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-surf2 text-left">
-                <span className="w-9 h-9 rounded-lg shrink-0" style={art(r.h)} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm">{r.t}</span><span className="block truncate text-xs text-mut">{r.a}</span></span>
-                <span className="text-xs text-mut">{queueIds.includes(r.id) ? "En la cola" : "Añadir"}</span>
-              </button>
+              <div onMouseDown={e => e.preventDefault()} onClick={() => { onPlay(r); setQ(""); setFocus(false); }} className="group flex items-center gap-3 px-3 py-2.5 hover:bg-surf2 focus-within:bg-surf2 cursor-pointer text-left transition-colors">
+                <span className="w-11 h-11 rounded-xl shrink-0 shadow-md shadow-black/30" style={art(r)} />
+                <span className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-semibold">{r.t}</span><span className="block truncate text-xs text-mut">{r.a}</span></span>
+                <span className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                  <button onClick={e => { e.stopPropagation(); onPlay(r); setQ(""); setFocus(false); }} className="w-9 h-9 grid place-items-center rounded-full bg-acc text-onacc hover:bg-acc2 hover:scale-105 transition" aria-label={`Reproducir ahora ${r.t}`} title="Reproducir ahora"><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
+                  <button onClick={e => { e.stopPropagation(); onAdd(r); setQ(""); setFocus(false); }} className={`w-9 h-9 grid place-items-center rounded-full border transition ${queueIds.includes(r.id) ? "border-acc text-acc" : "border-line2 text-tx2 hover:bg-surf hover:text-hi"}`} aria-label={queueIds.includes(r.id) ? `${r.t} ya está en la cola` : `Añadir ${r.t} a la cola`} title={queueIds.includes(r.id) ? "Ya está en la cola" : "Añadir a la cola"}><Ic d={queueIds.includes(r.id) ? "M5 12l5 5L20 7" : "M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6"} s={17} /></button>
+                </span>
+              </div>
             </li>
           ))}
         </ul>
@@ -159,37 +252,18 @@ function App() {
   const setSound = (fn) => setNf(n => ({ ...n, msg: typeof fn === "function" ? fn(n.msg) : fn }));
   const [panel, setPanel] = useState(true);
   const [share, setShare] = useState(false);
-  const [msgs, setMsgs] = useState([{ who: "Dani", text: "¡Pon la de Cumbia para dos!" }, { who: "Vale", text: "Ya la agregué 😄" }]);
+  const [msgs, setMsgs] = useState([]);
   const [draft, setDraft] = useState("");
   const [toast, setToast] = useState("");
-  const [friends, setFriends] = useState([{ name: "Dani", id: "4K2P", h: 20, on: true }, { name: "Vale", id: "9XQ1", h: 330, on: true }, { name: "Shoso", id: "7W7", h: 200, on: false }, { name: "Mati", id: "A3F8", h: 160, on: true }]);
+  const [friends, setFriends] = useState([]);
   const [addOpen, setAddOpen] = useState(false);
   const [fName, setFName] = useState("");
   const [fId, setFId] = useState("");
   const [fErr, setFErr] = useState("");
   const [dm, setDm] = useState(null);
-  const [dms, setDms] = useState({
-    "Dani#4K2P": [
-      { who: "Dani", text: "¿Entras a la sala hoy?", day: "Ayer", t: "21:14" },
-      { who: "Tú", text: "Sí, dame 10 minutos", day: "Ayer", t: "21:16" },
-      { who: "Dani", text: "Dale, te guardo la cola", day: "Ayer", t: "21:17" },
-      { who: "Dani", text: "Pon Cumbia para dos cuando entres", day: "Hoy", t: "18:02" },
-    ],
-    "Vale#9XQ1": [
-      { who: "Tú", text: "Vale, ¿me pasas la lista de ayer?", day: "Lunes", t: "20:40" },
-      { who: "Vale", text: "Claro, ya la guardé en la sala", day: "Lunes", t: "20:45" },
-      { who: "Tú", text: "Gracias, eres lo máximo", day: "Lunes", t: "20:46" },
-    ],
-    "Shoso#7W7": [
-      { who: "Shoso", text: "Mira esta canción, te va a encantar", day: "Ayer", t: "16:30" },
-      { who: "Tú", text: "Uf, la pongo ya", day: "Ayer", t: "16:32" },
-    ],
-    "Mati#A3F8": [
-      { who: "Tú", text: "¿Nos conectamos el viernes?", day: "Hoy", t: "12:10" },
-      { who: "Mati", text: "Viernes confirmado", day: "Hoy", t: "12:25" },
-    ],
-  });
+  const [dms, setDms] = useState({});
   const [dmDraft, setDmDraft] = useState("");
+  const [reads, setReads] = useState({}), [roomUnread, setRoomUnread] = useState(0), [online, setOnline] = useState({}), [chatTab, setChatTab] = useState("sala"), [dmToast, setDmToast] = useState(null), [joiningInv, setJoiningInv] = useState(null), [loc, setLoc] = useState(() => ls("tuki.loc", [])), [online, setOnline] = useState(navigator.onLine), [installEv, setInstallEv] = useState(null);
   const [delF, setDelF] = useState(null);
   const dmEnd = useRef(null);
   const [room, setRoom] = useState(null);
@@ -201,7 +275,7 @@ function App() {
   const [fs, setFs] = useState(() => ls("tuki.fs", 16));
   const [isz, setIsz] = useState(() => ls("tuki.isz", "m"));
   const [theme, setTheme] = useState(() => ls("tuki.theme", "morado"));
-  const [offIds, setOffIds] = useState(() => ls("tuki.off", [5, 6]));
+  const [offIds, setOffIds] = useState([]);
   const [delOff, setDelOff] = useState(null);
   const [playlists, setPlaylists] = useState(() => ls("tuki.pl", [
     { id: 1, name: "Para la terraza", h: 265, ids: [1, 5, 8] },
@@ -209,8 +283,11 @@ function App() {
     { id: 3, name: "Carretera", h: 200, ids: [4, 7, 1, 8] },
   ]));
   useEffect(() => { try { localStorage.setItem("tuki.pl", JSON.stringify(playlists)); } catch (e) {} }, [playlists]);
-  const [users, setUsers] = useState([DEMO_USER]);
-  const [acct, setAcct] = useState(DEMO_USER);
+  const [acct, setAcct] = useState(null);
+  const [authReady, setAuthReady] = useState(!sb);
+  const [busy, setBusy] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [sentTo, setSentTo] = useState("");
   const [aView, setAView] = useState("login");
   const [af, setAf] = useState({ ident: "", email: "", name: "", id: "", pass: "", pass2: "" });
   const [aErr, setAErr] = useState("");
@@ -220,11 +297,48 @@ function App() {
   const [pv, setPv] = useState(null);
   const [pf, setPf] = useState({ url: "", name: "", code: "", cp: "", np: "", np2: "" });
   const [pErr, setPErr] = useState({});
-  const [codeSent, setCodeSent] = useState(null);
   const setP = (k, v) => { setPf(f => ({ ...f, [k]: v })); setPErr({}); };
   const setN = (k) => (v) => setNf(n => ({ ...n, [k]: v }));
   useEffect(() => { try { localStorage.setItem("tuki.nf", JSON.stringify(nf)); localStorage.setItem("tuki.pref", JSON.stringify(pref)); } catch (e) {} }, [nf, pref]);
   const setF = (k, v) => { setAf(f => ({ ...f, [k]: v })); setAErr(""); };
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const loadProfile = async (user, tries = 0) => {
+    await sb.auth.getSession(); // espera a que el cliente termine de iniciar y tenga su token
+    const { data, error } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
+    if (data) { setAcct(toAcct(data, user)); return; }
+    // Fallo de red o respuesta vacía: se reintenta antes de rendirse. Nunca se cierra la sesión por esto.
+    if (error && tries < 3) { await wait(500 * (tries + 1)); return loadProfile(user, tries + 1); }
+    if (!error && tries < 1) { await wait(500); return loadProfile(user, tries + 1); }
+    if (!error) {
+      // Respaldo: si el perfil de verdad no existe (cuenta anterior al SQL), se crea aquí.
+      const md = user.user_metadata || {};
+      const name = String(md.username || md.full_name || md.name || (user.email || "").split("@")[0] || "Usuario").trim().slice(0, 16) || "Usuario";
+      for (let i = 0; i < 5; i++) {
+        const row = { id: user.id, name, tag: Math.random().toString(36).slice(2, 6).toUpperCase(), hue: Math.floor(Math.random() * 360), photo: md.avatar_url || null };
+        const r = await sb.from("profiles").insert(row).select().single();
+        if (r.data) { setAcct(toAcct(r.data, user)); return; }
+        if (!r.error || r.error.code !== "23505") break;
+      }
+    }
+    // Último recurso: la sesión es válida aunque el perfil no cargue, así que se mantiene al usuario dentro.
+    setAcct(prev => prev || toAcct({ id: user.id, name: "Usuario", tag: "----", hue: 265, photo: null, name_changed_at: null }, user));
+    say("No se pudo cargar tu perfil. Recarga la página");
+  };
+  useEffect(() => {
+    if (!sb) return;
+    let alive = true;
+    const { data: sub } = sb.auth.onAuthStateChange((ev, session) => {
+      if (ev === "PASSWORD_RECOVERY") { setRecovering(true); setModal("perfil"); }
+      if (ev === "TOKEN_REFRESHED") return;
+      // Se difiere para no bloquear el cliente de Supabase dentro de su propio callback.
+      setTimeout(() => {
+        if (!alive) return;
+        if (!session) { setAcct(null); setAuthReady(true); return; }
+        loadProfile(session.user).finally(() => { if (alive) setAuthReady(true); });
+      }, 0);
+    });
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+  }, []);
   ICON_SCALE = { s: 0.82, m: 1, l: 1.2 }[isz] || 1;
   useLayoutEffect(() => { document.documentElement.style.fontSize = fs + "px"; }, [fs]);
   useLayoutEffect(() => {
@@ -237,17 +351,75 @@ function App() {
   const cur = queue[idx];
   const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
 
+  const isYt = !!(cur && cur.yt), isLoc = !!(cur && cur.loc);
+  const [ytDur, setYtDur] = useState(0);
+  const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null);
+  const curDur = cur ? ((isYt && ytDur) ? ytDur : secs(cur.d)) : 0;
+  stRef.current = { playing, vol, pos, curId: isYt ? cur.id : null };
+  const onEnd = () => {
+    if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); }
+    else if (loop) { setIdx(0); setPos(0); if (isYt && queue.length === 1) { try { ytRef.current.seekTo(0, true); ytRef.current.playVideo(); } catch (e) {} } }
+    else { setPlaying(false); setPos(0); }
+  };
+  endRef.current = onEnd;
+  const seekTo = (v) => { setPos(v); if (isYt && ytReady.current && ytRef.current) { try { ytRef.current.seekTo(v, true); } catch (e) {} } pushRoom(v); };
+
+  // Canciones del catálogo de ejemplo: progreso simulado
   useEffect(() => {
-    if (!playing || !cur) return;
+    if (!playing || !cur || isYt) return;
     const i = setInterval(() => setPos(p => p + 1), 1000);
     return () => clearInterval(i);
-  }, [playing, cur && cur.id]);
+  }, [playing, cur && cur.id, isYt]);
   useEffect(() => {
-    if (!cur || pos < secs(cur.d)) return;
-    if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); }
-    else if (loop) { setIdx(0); setPos(0); }
-    else { setPlaying(false); setPos(0); }
+    if (!cur || isYt || pos < secs(cur.d)) return;
+    onEnd();
   }, [pos]);
+
+  // Canciones de YouTube: reproductor oculto (IFrame API)
+  useEffect(() => {
+    if (!isYt) { try { if (ytReady.current) ytRef.current.pauseVideo(); } catch (e) {} return; }
+    let dead = false;
+    const load = () => {
+      const p = ytRef.current; if (!p || !ytReady.current) return;
+      ytCur.current = cur.id; setYtDur(0);
+      if (stRef.current.playing) p.loadVideoById(cur.id); else p.cueVideoById(cur.id);
+    };
+    if (ytRef.current) { load(); return; }
+    loadYT().then(YT => {
+      if (dead) return;
+      if (ytRef.current) { load(); return; }
+      ytRef.current = new YT.Player("tuki-yt", {
+        width: "200", height: "200",
+        playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, ...(location.protocol.indexOf("http") === 0 ? { origin: location.origin } : {}) },
+        events: {
+          onReady: (e) => {
+            ytReady.current = true; const st = stRef.current;
+            e.target.setVolume(st.vol); if (st.vol === 0) e.target.mute(); else e.target.unMute();
+            if (st.curId) { ytCur.current = st.curId; if (st.playing) e.target.loadVideoById(st.curId); else e.target.cueVideoById(st.curId); }
+          },
+          onStateChange: (e) => { if (e.data === 0) endRef.current(); if (e.data === 1) { const d = Math.floor(e.target.getDuration() || 0); if (d) setYtDur(d); if (pendSeek.current != null) { try { e.target.seekTo(pendSeek.current, true); } catch (x) {} pendSeek.current = null; } } },
+          onError: () => { say("No se puede reproducir este video aquí. Pasando al siguiente."); endRef.current(); },
+        },
+      });
+    }).catch(() => { say("No se pudo cargar el reproductor de YouTube"); setPlaying(false); });
+    return () => { dead = true; };
+  }, [cur && cur.id, isYt]);
+  useEffect(() => {
+    const p = ytRef.current; if (!isYt || !ytReady.current || !p) return;
+    try { if (playing) p.playVideo(); else p.pauseVideo(); } catch (e) {}
+  }, [playing]);
+  useEffect(() => {
+    const p = ytRef.current; if (!ytReady.current || !p) return;
+    try { p.setVolume(vol); if (vol === 0) p.mute(); else p.unMute(); } catch (e) {}
+  }, [vol]);
+  useEffect(() => {
+    if (!isYt || !playing) return;
+    const i = setInterval(() => {
+      const p = ytRef.current; if (!p || !ytReady.current || ytCur.current !== cur.id) return;
+      try { setPos(Math.floor(p.getCurrentTime() || 0)); const d = Math.floor(p.getDuration() || 0); if (d) setYtDur(d); } catch (e) {}
+    }, 500);
+    return () => clearInterval(i);
+  }, [isYt, playing, cur && cur.id]);
 
   useEffect(() => { if (mode === "playing" && queue.length === 0) setMode("start"); }, [mode, queue.length]);
 
@@ -256,29 +428,17 @@ function App() {
   const fKey = (f) => `${f.name}#${f.id}`;
   const toggleInv = (k) => setRInv(l => l.includes(k) ? l.filter(x => x !== k) : (l.length >= 5 ? l : [...l, k]));
   const same = (a, b) => a.name === b.name && a.id === b.id;
-  const createRoom = (e) => {
+  const createRoom = async (e) => {
     e.preventDefault();
     const name = rName.trim();
     if (!name) { setRErr("Ponle un nombre a la sala"); return; }
-    const code = Array.from({ length: 6 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
-    const inv = friends.filter(f => rInv.includes(fKey(f)));
-    setRoom({ name, priv: rPriv, code, url: `tuki.app/sala/${code}`, members: [{ name: "Tú", h: 265, host: true }], invites: inv.map(f => ({ ...f, status: "pending" })), requests: [] });
-    inv.forEach((f, i) => setTimeout(() => {
-      const ok = i % 3 !== 2;
-      say(ok ? `${f.name} aceptó tu invitación` : `${f.name} rechazó tu invitación`);
-      setRoom(r => {
-        if (!r || r.code !== code) return r;
-        const c = r.invites.find(x => same(x, f));
-        if (!c || c.status !== "pending") return r;
-        const mark = (s) => r.invites.map(x => same(x, f) ? { ...x, status: s } : x);
-        if (r.members.some(m => same(m, f))) return { ...r, invites: mark("joined") };
-        if (ok && r.members.length < 6) return { ...r, members: [...r.members, { name: f.name, id: f.id, h: f.h }], invites: mark("joined") };
-        return { ...r, invites: mark("declined") };
-      });
-    }, 2500 + i * 2200));
+    const ids = friends.filter(f => rInv.includes(fKey(f))).map(f => f.uid);
+    const { data, error } = await sb.rpc("create_room", { p_name: name, p_priv: rPriv, p_invitees: ids });
+    if (error) { setRErr(error.message); return; }
+    ids.forEach(notifyInvite); roomRow.current = data; await refreshRoom(data); syncSig.current = sigOf(queue, idx, playing); pushRoom();
     setRName(""); setRInv([]); setRErr("");
   };
-  const copyUrl = () => { try { navigator.clipboard.writeText("https://" + room.url); } catch (e) {} say("Enlace copiado"); };
+  const copyUrl = () => { try { navigator.clipboard.writeText(room.url); } catch (e) {} say("Enlace copiado"); };
   const tryJoin = () => {
     if (room.members.length >= 6) { say("La sala está llena (6/6)"); return; }
     const c = friends.filter(f => !room.members.some(m => same(m, f)) && !room.requests.some(m => same(m, f)) && !room.invites.some(x => same(x, f) && x.status === "pending"));
@@ -292,9 +452,19 @@ function App() {
     setRoom(r => ({ ...r, requests: r.requests.filter(q => !same(q, p)), members: ok ? [...r.members, p] : r.members }));
     if (ok) { if (nf.join) ping(); if (nf.joinNote) say(`${p.name} se unió a la sala`); } else say(`Solicitud de ${p.name} rechazada`);
   };
-  const closeRoom = () => { setRoom(null); setModal(null); say("Sala cerrada"); };
+  const closeRoom = () => { if (sb && roomRow.current) sb.from("rooms").update({ closed: true }).eq("id", roomRow.current.id).then(() => {}); roomRow.current = null; setRoom(null); setModal(null); say("Sala cerrada"); };
   const lockMs = acct && acct.nameAt ? Math.max(0, acct.nameAt + 48 * 3600000 - Date.now()) : 0;
-  const updAcct = (patch) => { const n = { ...acct, ...patch }; setAcct(n); setUsers(l => l.map(u => (u.email === acct.email ? n : u))); };
+  const updAcct = async (patch) => {
+    const prev = acct;
+    if (!prev || !sb) return { message: "no session" };
+    setAcct({ ...prev, ...patch });
+    const row = {};
+    if ("photo" in patch) row.photo = patch.photo;
+    if ("name" in patch) row.name = patch.name;
+    const { error } = await sb.from("profiles").update(row).eq("id", prev.uid);
+    if (error) { setAcct(prev); say("No se pudo guardar el cambio"); return error; }
+    return null;
+  };
   const onFile = (e) => {
     const f = e.target.files && e.target.files[0]; e.target.value = "";
     if (!f) return;
@@ -322,55 +492,97 @@ function App() {
     im.onerror = () => setPErr({ photo: "No se pudo cargar esa imagen. Revisa el enlace." });
     im.src = u;
   };
-  const sendCode = (e) => {
+  const changeName = async (e) => {
     e.preventDefault();
     const n = pf.name.trim();
-    if (lockMs > 0) return;
+    if (lockMs > 0 || busy) return;
     if (!n) { setPErr({ name: "Escribe el nuevo nombre de usuario" }); return; }
     if (n === acct.name) { setPErr({ name: "Ese ya es tu nombre de usuario" }); return; }
-    if (users.some(u => u.email !== acct.email && u.name.toLowerCase() === n.toLowerCase())) { setPErr({ name: "Ese nombre de usuario ya está en uso" }); return; }
-    setCodeSent(String(100000 + Math.floor(Math.random() * 900000))); say(`Enviamos un código a ${maskMail(acct.email)}`);
+    setBusy(true);
+    const av = await sb.rpc("name_available", { p_name: n, p_tag: acct.id });
+    if (av.data === false) { setBusy(false); setPErr({ name: `${n} #${acct.id} ya existe. Prueba con otro nombre` }); return; }
+    const err = await updAcct({ name: n, nameAt: Date.now() });
+    setBusy(false);
+    if (err) { setPErr({ name: /name_locked/.test(err.message || "") ? "Aún no puedes cambiarlo de nuevo" : err.code === "23505" ? "Ese nombre ya está en uso" : "No se pudo guardar. Inténtalo de nuevo" }); return; }
+    setPf(f => ({ ...f, name: "" })); say("Nombre de usuario actualizado");
   };
-  const confirmName = (e) => {
-    e.preventDefault();
-    if (pf.code.trim() !== codeSent) { setPErr({ name: "El código no es correcto" }); return; }
-    updAcct({ name: pf.name.trim(), nameAt: Date.now() }); setCodeSent(null); setPf(f => ({ ...f, name: "", code: "" })); say("Nombre de usuario actualizado");
-  };
-  const doPass = (e) => {
-    e.preventDefault();
-    if (pf.cp !== acct.pass) { setPErr({ pass: "La contraseña actual no es correcta" }); return; }
+  const doPass = async (e) => {
+    e.preventDefault(); if (busy) return;
+    if (!pf.cp) { setPErr({ pass: "Escribe tu contraseña actual" }); return; }
     if (pf.np.length < 8) { setPErr({ pass: "La nueva contraseña debe tener al menos 8 caracteres" }); return; }
     if (pf.np === pf.cp) { setPErr({ pass: "La nueva contraseña debe ser distinta a la actual" }); return; }
     if (pf.np !== pf.np2) { setPErr({ pass: "Las contraseñas nuevas no coinciden" }); return; }
-    updAcct({ pass: pf.np }); setPv(null); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); say("Contraseña actualizada");
+    setBusy(true);
+    const chk = await sb.auth.signInWithPassword({ email: acct.email, password: pf.cp });
+    if (chk.error) { setBusy(false); setPErr({ pass: "La contraseña actual no es correcta" }); return; }
+    const { error } = await sb.auth.updateUser({ password: pf.np });
+    setBusy(false);
+    if (error) { setPErr({ pass: authErr(error) }); return; }
+    setPv(null); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); say("Contraseña actualizada");
   };
   const goAuth = (v) => { setAView(v); setAErr(""); setASent(false); setShowPw(false); setAf({ ident: "", email: "", name: "", id: "", pass: "", pass2: "" }); };
-  const doLogin = (e) => {
-    e.preventDefault();
-    const q = af.ident.trim().toLowerCase();
-    if (!q || !af.pass) { setAErr("Escribe tu correo o usuario y tu contraseña"); return; }
-    const u = users.find(x => (x.email.toLowerCase() === q || x.name.toLowerCase() === q) && x.pass === af.pass);
-    if (!u) { setAErr("Usuario o contraseña incorrectos"); return; }
-    setAcct(u); goAuth("login"); say(`Hola de nuevo, ${u.name}`);
+  const doLogin = async (e) => {
+    e.preventDefault(); if (busy) return;
+    const email = af.ident.trim().toLowerCase();
+    if (!email || !af.pass) { setAErr("Escribe tu correo y tu contraseña"); return; }
+    if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
+    if (!sb) { setAErr(NO_SB); return; }
+    setBusy(true);
+    const { error } = await sb.auth.signInWithPassword({ email, password: af.pass });
+    setBusy(false);
+    if (error) { setAErr(authErr(error)); return; }
+    goAuth("login"); say("Sesión iniciada");
   };
-  const doRegister = (e) => {
-    e.preventDefault();
+  const doRegister = async (e) => {
+    e.preventDefault(); if (busy) return;
     const email = af.email.trim().toLowerCase(), name = af.name.trim(), id = af.id.trim().toUpperCase();
     if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
     if (!name || !id) { setAErr("Elige un nombre de usuario y un ID"); return; }
     if (af.pass.length < 8) { setAErr("La contraseña debe tener al menos 8 caracteres"); return; }
     if (af.pass !== af.pass2) { setAErr("Las contraseñas no coinciden"); return; }
-    if (users.some(u => u.email.toLowerCase() === email)) { setAErr("Ya existe una cuenta con ese correo"); return; }
-    if (users.some(u => u.name.toLowerCase() === name.toLowerCase())) { setAErr("Ese nombre de usuario ya está en uso"); return; }
-    const u = { email, name, id, pass: af.pass, h: Math.floor(Math.random() * 360) };
-    setUsers(l => [...l, u]); setAcct(u); goAuth("login"); say(`Cuenta creada. ¡Bienvenido, ${name}!`);
+    if (!sb) { setAErr(NO_SB); return; }
+    setBusy(true);
+    const av = await sb.rpc("name_available", { p_name: name, p_tag: id });
+    if (av.data === false) { setBusy(false); setAErr(`${name} #${id} ya existe. Cambia el nombre o el ID`); return; }
+    const { data, error } = await sb.auth.signUp({ email, password: af.pass, options: { data: { username: name, tag: id }, emailRedirectTo: REDIRECT } });
+    setBusy(false);
+    if (error) { setAErr(authErr(error)); return; }
+    if (data.user && data.user.identities && data.user.identities.length === 0) { setAErr("Ya existe una cuenta con ese correo"); return; }
+    if (!data.session) { setSentTo(email); goAuth("confirm"); return; }
+    goAuth("login"); say(`Cuenta creada. ¡Bienvenido, ${name}!`);
   };
-  const doForgot = (e) => { e.preventDefault(); if (!EMAIL_RE.test(af.email.trim())) { setAErr("Escribe un correo válido"); return; } setASent(true); };
-  const logout = () => { setAcct(null); setPv(null); setCodeSent(null); goAuth("login"); say("Sesión cerrada"); };
+  const doForgot = async (e) => {
+    e.preventDefault(); if (busy) return;
+    const email = af.email.trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) { setAErr("Escribe un correo válido"); return; }
+    if (!sb) { setAErr(NO_SB); return; }
+    setBusy(true);
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: REDIRECT });
+    setBusy(false);
+    if (error && /rate|too many/i.test(error.message || "")) { setAErr(authErr(error)); return; }
+    setASent(true);
+  };
+  const doOAuth = async (provider) => {
+    if (!sb) { setAErr(NO_SB); return; }
+    setAErr("");
+    const { error } = await sb.auth.signInWithOAuth({ provider, options: { redirectTo: REDIRECT } });
+    if (error) setAErr(authErr(error));
+  };
+  const doRecover = async (e) => {
+    e.preventDefault(); if (busy) return;
+    if (pf.np.length < 8) { setPErr({ pass: "La contraseña debe tener al menos 8 caracteres" }); return; }
+    if (pf.np !== pf.np2) { setPErr({ pass: "Las contraseñas no coinciden" }); return; }
+    setBusy(true);
+    const { error } = await sb.auth.updateUser({ password: pf.np });
+    setBusy(false);
+    if (error) { setPErr({ pass: authErr(error) }); return; }
+    setRecovering(false); setPf(f => ({ ...f, np: "", np2: "" })); say("Contraseña actualizada");
+  };
+  const logout = async () => { if (sb) await sb.auth.signOut(); setAcct(null); setPv(null); goAuth("login"); say("Sesión cerrada"); };
   const playList = (pl, stay) => {
-    const songs = pl.ids.map(id => CATALOG.find(c => c.id === id)).filter(Boolean);
+    const songs = pl.ids.map(id => findSong(id)).filter(Boolean);
     if (!songs.length) { say("Esta playlist está vacía"); return; }
-    setQueue(songs); setIdx(0); setPos(0); setPlaying(true); if (!stay) { setMode("playing"); setPanel(true); } setMenu(false); say(`Reproduciendo “${pl.name}”`);
+    setQueue(songs); setIdx(0); setPos(0); setPlaying(true); setMode("playing"); if (!stay) setPanel(true); setMenu(false); say(`Reproduciendo “${pl.name}”`);
   };
   const saveList = () => {
     if (!queue.length) { say("La cola está vacía"); return; }
@@ -378,37 +590,58 @@ function App() {
     setPlaylists(l => [...l, { id: Date.now(), name: `Mi playlist ${n}`, h: queue[0].h, ids: queue.map(s => s.id) }]);
     say(`Guardada como “Mi playlist ${n}”`);
   };
-  const saveOffline = (s) => {
-    if (offIds.includes(s.id)) { say("Ya está disponible sin conexión"); return; }
-    setOffIds(l => [...l, s.id]); say(`“${s.t}” guardada sin conexión`);
+  const saveOffline = (s) => { if (s && s.loc) { say("Ya está guardada en este equipo"); return; } say("Esta canción necesita internet. Sube tus archivos de audio para llevarlos sin conexión."); setTab("off"); setModal("ajustes"); };
+  const rmOffline = (id) => { idbDel(id).catch(() => {}); setLoc(l => l.filter(x => x.id !== id)); say("Archivo eliminado de este equipo"); };
+  const addLocal = async (files) => {
+    const out = [];
+    for (const f of files) {
+      if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|ogg|wav|flac|opus)$/i.test(f.name)) continue;
+      const id = "loc-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const d = await new Promise(r => { const a = new Audio(), u = URL.createObjectURL(f); a.preload = "metadata"; a.onloadedmetadata = () => { URL.revokeObjectURL(u); const n = Math.round(a.duration || 0); r(n ? Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0") : ""); }; a.onerror = () => { URL.revokeObjectURL(u); r(""); }; a.src = u; });
+      if (!d) { say(`No pude leer “${f.name}”`); continue; }
+      try { await idbPut(id, f); } catch (e) { say(`No hay espacio para guardar “${f.name}”`); continue; }
+      const base = f.name.replace(/\.[^.]+$/, ""), m = base.split(" - ");
+      out.push({ id, loc: true, t: m.length > 1 ? m.slice(1).join(" - ") : base, a: m.length > 1 ? m[0] : "Mis archivos", d, h: hueOf(id) });
+    }
+    if (out.length) { setLoc(l => [...l, ...out]); say(`${out.length} guardada${out.length > 1 ? "s" : ""} sin conexión`); try { navigator.storage.persist(); } catch (e) {} }
   };
-  const rmOffline = (id) => { setOffIds(l => l.filter(x => x !== id)); say("Descarga eliminada"); };
+  const playLocal = (s) => { if (room) { say("Los archivos locales solo suenan en tu equipo, no en la sala"); return; } playNowSong(s); setMode("playing"); setModal(null); };
+  const installApp = async () => { if (!installEv) return; installEv.prompt(); try { await installEv.userChoice; } catch (e) {} setInstallEv(null); };
   const closeAdd = () => { setAddOpen(false); setFName(""); setFId(""); setFErr(""); };
-  const addFriend = (e) => {
+  const addFriend = async (e) => {
     e.preventDefault();
     const n = fName.trim(), i = fId.trim().toUpperCase();
     if (!n || !i) { setFErr("Escribe un nombre de usuario y un ID"); return; }
-    if (friends.some(f => f.id === i && f.name.toLowerCase() === n.toLowerCase())) { setFErr("Ya tienes a este amigo"); return; }
-    setFriends(f => [...f, { name: n, id: i, h: Math.floor(Math.random() * 360), on: Math.random() > 0.4 }]);
-    closeAdd(); say(`${n} #${i} agregado`);
+    const { error } = await sb.rpc("add_friend", { p_name: n, p_tag: i });
+    if (error) { setFErr(error.message); return; }
+    await loadFriends(); closeAdd(); say(`${n} #${i} agregado`);
   };
-  const removeFriend = (f) => { setFriends(l => l.filter(x => fKey(x) !== fKey(f))); if (dm && fKey(dm) === fKey(f)) setDm(null); say(`${f.name} eliminado de tus amigos`); };
-  const sendDm = (e) => {
-    e.preventDefault(); if (!dmDraft.trim() || !dm) return;
-    const k = fKey(dm); setDms(d => ({ ...d, [k]: [...(d[k] || []), { who: "Tú", text: dmDraft, day: "Hoy", t: new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" }) }] })); setDmDraft("");
+  const removeFriend = async (f) => {
+    const { error } = await sb.rpc("remove_friend", { p_friend: f.uid });
+    if (error) { say("No se pudo eliminar"); return; }
+    setFriends(l => l.filter(x => x.uid !== f.uid)); if (dm && dm.uid === f.uid) setDm(null); say(`${f.name} eliminado de tus amigos`);
+  };
+  const sendDm = async (e) => {
+    e.preventDefault(); const t = dmDraft.trim(); if (!t || !dm) return; setDmDraft("");
+    const { data, error } = await sb.from("dm_messages").insert({ sender_id: uid, receiver_id: dm.uid, text: t }).select().single();
+    if (error) { say("No se pudo enviar"); return; }
+    setDms(d => ({ ...d, [dm.uid]: [...(d[dm.uid] || []), data] }));
   };
 
   const add = (s) => {
+    regSong(s);
     if (queue.some(x => x.id === s.id)) { say("Esa canción ya está en la cola"); return; }
-    setQueue(q => [...q, s]); if (queue.length === 0) { setPos(0); setPlaying(true); } say(`Añadida: ${s.t}`);
+    setQueue(q => [...q, s]); if (queue.length === 0) { setPos(0); setPlaying(true); setMode("playing"); } say(`Añadida: ${s.t}`);
   };
   const playNowSong = (s) => {
+    regSong(s);
     const k = queue.findIndex(x => x.id === s.id);
-    if (k >= 0) { setIdx(k); setPos(0); setPlaying(true); return; }
+    if (k >= 0) { setIdx(k); setPos(0); setPlaying(true); setMode("playing"); if (k === idx) seekTo(0); return; }
     const at = queue.length ? idx + 1 : 0;
-    setQueue(q => { const n = [...q]; n.splice(at, 0, s); return n; }); setIdx(at); setPos(0); setPlaying(true); say(`Suena: ${s.t}`);
+    setQueue(q => { const n = [...q]; n.splice(at, 0, s); return n; }); setIdx(at); setPos(0); setPlaying(true); setMode("playing"); say(`Suena: ${s.t}`);
   };
   const playNext = (s) => {
+    regSong(s);
     if (!queue.length) { playNowSong(s); return; }
     if (cur && cur.id === s.id) { say("Esa ya está sonando"); return; }
     const rest = queue.filter(x => x.id !== s.id), ci = rest.findIndex(x => x.id === cur.id);
@@ -422,16 +655,215 @@ function App() {
     setQueue(q => q.filter(x => x.id !== id));
   };
   const next = () => { if (!queue.length) return; const j = idx < queue.length - 1 ? idx + 1 : (loop ? 0 : -1); if (j < 0) { say("Es la última de la lista"); return; } if (nf.song) say(`Ahora suena: ${queue[j].t}`); setIdx(j); setPos(0); };
-  const prev = () => { if (!queue.length) return; if (pos > 3) { setPos(0); return; } setIdx(idx > 0 ? idx - 1 : (loop ? queue.length - 1 : 0)); setPos(0); };
-  const sendMsg = (e) => { e.preventDefault(); if (!draft.trim()) return; setMsgs(m => [...m, { who: "Tú", text: draft }]); setDraft(""); if (sound) say("🔔 Mensaje enviado"); };
+  const prev = () => { if (!queue.length) return; if (pos > 3) { seekTo(0); return; } setIdx(idx > 0 ? idx - 1 : (loop ? queue.length - 1 : 0)); setPos(0); };
+  const sendMsg = async (e) => {
+    e.preventDefault(); const t = draft.trim(); if (!t) return; setDraft("");
+    if (sb && roomRow.current) { const { error } = await sb.from("room_messages").insert({ room_id: roomRow.current.id, user_id: uid, text: t }); if (error) { say("No se pudo enviar"); return; } }
+    setMsgs(m => [...m, { who: "Tú", text: t }]);
+  };
+
+  // ===== SOCIAL (Supabase): amigos, chat privado, salas e invitaciones =====
+  const uid = acct && acct.uid;
+  const roomRow = useRef(null);
+  const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null), seenInv = useRef(null), locAud = useRef(null), locUrl = useRef(null);
+  nfRef.current = nf; dmRef.current = dm; friendsRef.current = friends; membersRef.current = room ? room.members : []; chatRef.current = chat && chatTab === "sala";
+  const ts = (m) => new Date(m.created_at).getTime();
+  const unreadOf = (fu) => (dms[fu] || []).filter(m => m.sender_id !== uid && ts(m) > (reads[fu] || 0)).length;
+  const dmUnread = Object.keys(dms).reduce((n, k) => n + unreadOf(k), 0);
+  const totalUnread = dmUnread + roomUnread;
+  const lastTs = (f) => { const l = dms[f.uid] || []; return l.length ? ts(l[l.length - 1]) : 0; };
+  const presOf = (f) => { const p = online[f.uid]; return p && p.status !== "off" ? p : null; };
+  const dotCls = (f) => { const p = presOf(f); return p ? (STATUS.find(x => x.id === p.status) || STATUS[0]).c : "bg-mut2"; };
+  const sortedFriends = [...friends].sort((a, b) => (presOf(b) ? 1 : 0) - (presOf(a) ? 1 : 0));
+  const markRead = (fu) => { const l = dms[fu] || []; if (!l.length) return; const t = ts(l[l.length - 1]); setReads(r => { if ((r[fu] || 0) >= t) return r; const n = { ...r, [fu]: t }; try { localStorage.setItem("tuki.reads." + uid, JSON.stringify(n)); } catch (e) {} return n; }); };
+  const askNotif = () => { try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {} };
+  const [invIn, setInvIn] = useState([]);
+  const fmtT = (x) => new Date(x).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  const fmtD = (x) => new Date(x).toLocaleDateString("es", { day: "numeric", month: "short" });
+  const dmList = (f) => (dms[f.uid] || []).map(m => ({ who: m.sender_id === uid ? "Tú" : f.name, text: m.text, day: fmtD(m.created_at), t: fmtT(m.created_at) }));
+  const loadFriends = async () => {
+    const { data } = await sb.from("friendships").select("friend:profiles!friendships_friend_id_fkey(id,name,tag,hue,photo)").eq("user_id", uid);
+    setFriends((data || []).filter(r => r.friend).map(r => ({ uid: r.friend.id, name: r.friend.name, id: r.friend.tag, h: r.friend.hue, photo: r.friend.photo, on: false })));
+  };
+  const loadInvites = async () => {
+    const { data } = await sb.from("room_invites").select("id,room:rooms(id,name),from:profiles!room_invites_from_id_fkey(name,tag,hue,photo)").eq("to_id", uid).eq("status", "pending");
+    const l = (data || []).filter(x => x.room && x.from);
+    const fresh = seenInv.current ? l.filter(x => !seenInv.current.has(x.id)) : [];
+    seenInv.current = new Set(l.map(x => x.id)); setInvIn(l);
+    if (fresh.length) {
+      ping();
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(`${fresh[0].from.name} te invita`, { body: `Únete a “${fresh[0].room.name}” y escuchen juntos`, tag: "inv-" + fresh[0].id }); } catch (e) {} }
+    }
+  };
+  // Aviso instantáneo por Broadcast al buzón del invitado; la invitación real siempre se lee de la base de datos
+  const notifyInvite = (to) => { try { const c = sb.channel("inbox-" + to); c.subscribe(s => { if (s === "SUBSCRIBED") c.send({ type: "broadcast", event: "invite", payload: {} }).finally(() => setTimeout(() => sb.removeChannel(c), 800)); }); } catch (e) {} };
+  const inviteFriend = async (f) => {
+    if (!roomRow.current || !room) return;
+    if (room.members.length + room.invites.filter(x => x.status === "pending").length >= 6) { say("La sala está llena (6/6)"); return; }
+    const { error } = await sb.rpc("invite_to_room", { p_room: String(roomRow.current.id), p_to: f.uid });
+    if (error) { say(/function|schema cache/i.test(error.message || "") ? "Falta ejecutar el SQL de invitaciones en Supabase" : error.message); return; }
+    notifyInvite(f.uid); refreshRoom(roomRow.current); say(`Invitación enviada a ${f.name}`);
+  };
+  const refreshRoom = async (r) => {
+    const P = "id,name,tag,hue,photo";
+    const [m, i, ms] = await Promise.all([
+      sb.from("room_members").select(`user_id,p:profiles(${P})`).eq("room_id", r.id),
+      sb.from("room_invites").select(`status,p:profiles!room_invites_to_id_fkey(${P})`).eq("room_id", r.id),
+      sb.from("room_messages").select("text,created_at,p:profiles(name)").eq("room_id", r.id).order("created_at").limit(200)]);
+    setRoom({ id: r.id, name: r.name, priv: r.is_private, code: r.code, url: `${location.origin}${location.pathname}?sala=${r.code}`, requests: [],
+      members: (m.data || []).map(x => ({ uid: x.p.id, name: x.user_id === uid ? "Tú" : x.p.name, id: x.p.tag, h: x.p.hue, host: x.user_id === r.host_id })),
+      invites: (i.data || []).map(x => ({ uid: x.p.id, name: x.p.name, id: x.p.tag, h: x.p.hue, status: x.status === "accepted" ? "joined" : x.status })) });
+    setMsgs((ms.data || []).map(x => ({ who: x.p ? x.p.name : "?", text: x.text })));
+  };
+  const respondInvite = async (iv, ok) => {
+    if (joiningInv) return; setJoiningInv(iv.id);
+    const { data, error } = await sb.rpc("respond_invite", { p_invite: iv.id, p_accept: ok });
+    setJoiningInv(null); setInvIn(l => l.filter(x => x.id !== iv.id));
+    if (error) { say(error.message); return; }
+    if (ok) { const r = await sb.from("rooms").select("*").eq("id", data).single(); if (r.data) { await enterRoom(r.data); setModal(null); say(`Entraste a “${r.data.name}”`); } }
+  };
+  const syncSig = useRef(""), applyRef = useRef(null);
+  const pushRoom = (p) => {
+    if (!sb || !roomRow.current || !uid) return;
+    const st = { room_id: roomRow.current.id, queue, idx, playing, pos: p == null ? pos : p, sent_at: Date.now(), updated_by: uid };
+    if (bcRef.current) bcRef.current.send({ type: "broadcast", event: "state", payload: st }); // llega en milisegundos, sin pasar por la base de datos
+    sb.from("room_state").upsert(st).then(r => { if (r.error) say("No se pudo sincronizar"); }); // respaldo para quien entre después
+  };
+  // Aplica el estado que llegó de otro miembro (cola, canción, play/pausa y posición)
+  applyRef.current = (st, fast) => {
+    const q = st.queue || []; q.forEach(regSong);
+    const pl = !!st.playing, ix = Math.min(st.idx || 0, Math.max(q.length - 1, 0));
+    syncSig.current = sigOf(q, ix, pl);
+    const p = Math.max(0, Math.floor(Number(st.pos) + (pl ? (fast ? 0.15 : (Date.now() - Number(st.sent_at)) / 1000) : 0)));
+    setQueue(q); setIdx(ix); setPlaying(pl); setPos(p);
+    if (q.length) setMode("playing");
+    // Sin esperas fijas: si ya está cargada la misma canción se salta al instante; si no, al empezar a sonar
+    if (q[ix] && q[ix].yt) { if (ytReady.current && ytRef.current && ytCur.current === q[ix].id) { try { ytRef.current.seekTo(p, true); } catch (e) {} } else pendSeek.current = p; }
+  };
+  const enterRoom = async (r) => {
+    roomRow.current = r; await refreshRoom(r); setModal("sala");
+    const { data } = await sb.from("room_state").select("*").eq("room_id", r.id).maybeSingle();
+    if (data) applyRef.current(data);
+  };
+  const joinByCode = async (code) => {
+    const { data, error } = await sb.rpc("join_room", { p_code: code });
+    if (error) { say(error.message); return; }
+    await enterRoom(data); say(`Entraste a “${data.name}”`);
+  };
+  // Cualquier cambio local en la cola, canción o play/pausa se envía a la sala
+  useEffect(() => {
+    if (!roomRow.current) return;
+    const g = sigOf(queue, idx, playing);
+    if (g === syncSig.current) return;
+    syncSig.current = g; pushRoom();
+  }, [queue, idx, playing]);
+  useEffect(() => {
+    if (!sb || !uid) return;
+    loadFriends(); loadInvites();
+    const jc = localStorage.getItem("tuki.join");
+    if (jc) { localStorage.removeItem("tuki.join"); joinByCode(jc); }
+    sb.from("dm_messages").select("*").or(`sender_id.eq.${uid},receiver_id.eq.${uid}`).order("created_at", { ascending: false }).limit(500).then(({ data }) => {
+      const d = {}; (data || []).slice().reverse().forEach(m => { const o = m.sender_id === uid ? m.receiver_id : m.sender_id; (d[o] = d[o] || []).push(m); }); setDms(d);
+    });
+    const rr = () => { if (roomRow.current) refreshRoom(roomRow.current); };
+    const ch = sb.channel("tuki-" + uid)
+      .on("postgres_changes", { event: "*", schema: "public", table: "friendships", filter: `user_id=eq.${uid}` }, loadFriends)
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "friendships" }, loadFriends)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages", filter: `receiver_id=eq.${uid}` }, ({ new: m }) => {
+        setDms(d => (d[m.sender_id] || []).some(x => x.id === m.id) ? d : { ...d, [m.sender_id]: [...(d[m.sender_id] || []), m] });
+        const f = friendsRef.current.find(x => x.uid === m.sender_id), viewing = dmRef.current && dmRef.current.uid === m.sender_id && !document.hidden;
+        if (!viewing) { if (nfRef.current.msg) ping(); setDmToast({ f: f || { uid: m.sender_id, name: "Nuevo mensaje", id: "", h: 265 }, text: m.text }); }
+        if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification(f ? f.name : "Tuki", { body: m.text, tag: "dm-" + m.sender_id }); } catch (e) {} }
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_invites", filter: `to_id=eq.${uid}` }, () => loadInvites())
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_invites" }, rr)
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_members" }, rr)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, ({ new: m }) => {
+        const r = roomRow.current; if (m.user_id === uid || !r || m.room_id !== r.id) return;
+        const mem = membersRef.current.find(x => x.uid === m.user_id);
+        if (!mem) { rr(); return; }
+        setMsgs(l => [...l, { who: mem.name, text: m.text }]);
+        if (nfRef.current.msg) ping();
+        if (!chatRef.current) setRoomUnread(n => n + 1);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_state" }, ({ new: st }) => { if (st && st.room_id && roomRow.current && st.room_id === roomRow.current.id && st.updated_by !== uid && !bcRef.current) applyRef.current(st); })
+      .subscribe();
+    const inbox = sb.channel("inbox-" + uid).on("broadcast", { event: "invite" }, () => loadInvites()).subscribe();
+    return () => { sb.removeChannel(ch); sb.removeChannel(inbox); };
+  }, [uid]);
 
   const playingMode = mode === "playing";
   const showPanel = playingMode && panel;
   const plV = playlists.find(x => x.id === plView);
-  const plSongs = plV ? plV.ids.map(id => CATALOG.find(c => c.id === id)).filter(Boolean) : [];
+  const plSongs = plV ? plV.ids.map(id => findSong(id)).filter(Boolean) : [];
   const mine = acct || { name: "Invitado", id: "----", h: 265 };
   const st = STATUS.find(x => x.id === me.status) || STATUS[0];
   const musicLine = me.musicMode === "off" ? "" : me.musicMode === "custom" ? me.music : (cur && playing ? `${cur.t} · ${cur.a}` : "");
+  // ===== PWA / SIN CONEXIÓN =====
+  useEffect(() => { try { localStorage.setItem("tuki.loc", JSON.stringify(loc)); } catch (e) {} }, [loc]);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false), bip = (e) => { e.preventDefault(); setInstallEv(e); }, ins = () => setInstallEv(null);
+    addEventListener("online", on); addEventListener("offline", off); addEventListener("beforeinstallprompt", bip); addEventListener("appinstalled", ins);
+    if (location.search.includes("offline=1")) { setTab("off"); setModal("ajustes"); }
+    return () => { removeEventListener("online", on); removeEventListener("offline", off); removeEventListener("beforeinstallprompt", bip); removeEventListener("appinstalled", ins); };
+  }, []);
+  useEffect(() => { // reproduce el archivo local desde IndexedDB
+    if (!locAud.current) locAud.current = new Audio();
+    const a = locAud.current;
+    if (!isLoc) { a.pause(); return; }
+    a.volume = Math.max(0, Math.min(1, vol / 100));
+    if (locUrl.current && locUrl.current.id === cur.id) { if (playing) a.play().catch(() => {}); else a.pause(); return; }
+    let dead = false;
+    idbGet(cur.id).then(b => {
+      if (dead) return; if (!b) { say("No encontré el archivo en este equipo"); return; }
+      if (locUrl.current) URL.revokeObjectURL(locUrl.current.u);
+      const u = URL.createObjectURL(b); locUrl.current = { id: cur.id, u }; a.src = u; a.currentTime = stRef.current.pos || 0;
+      if (stRef.current.playing) a.play().catch(() => {});
+    }).catch(() => say("No pude abrir el archivo guardado"));
+    return () => { dead = true; };
+  }, [cur && cur.id, isLoc, playing, vol]);
+  useEffect(() => { const a = locAud.current; if (isLoc && a && locUrl.current && locUrl.current.id === cur.id && Math.abs(a.currentTime - pos) > 1.8) a.currentTime = pos; }, [pos]);
+  useEffect(() => { // controles en pantalla de bloqueo y auriculares
+    if (!cur || !("mediaSession" in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: cur.t, artist: cur.a, album: "Tuki" });
+      navigator.mediaSession.setActionHandler("play", () => setPlaying(true));
+      navigator.mediaSession.setActionHandler("pause", () => setPlaying(false));
+      navigator.mediaSession.setActionHandler("nexttrack", () => { if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); } });
+    } catch (e) {}
+  }, [cur && cur.id, idx, queue.length]);
+  // ===== TIEMPO REAL =====
+  useEffect(() => { if (uid) setReads(ls("tuki.reads." + uid, {})); }, [uid]);
+  useEffect(() => { if (dm && !document.hidden) markRead(dm.uid); }, [dm, dms]);
+  useEffect(() => { if (chat && chatTab === "sala") setRoomUnread(0); }, [chat, chatTab, msgs.length]);
+  useEffect(() => { document.title = (totalUnread ? `(${totalUnread}) ` : "") + "Tuki · música en sala"; }, [totalUnread]);
+  useEffect(() => { if (!dmToast) return; const t = setTimeout(() => setDmToast(null), 5000); return () => clearTimeout(t); }, [dmToast]);
+  useEffect(() => { const h = () => { if (!document.hidden && dmRef.current) markRead(dmRef.current.uid); }; document.addEventListener("visibilitychange", h); return () => document.removeEventListener("visibilitychange", h); });
+  // Presencia: quién está en línea y qué escucha
+  useEffect(() => {
+    if (!sb || !uid) return;
+    const pc = sb.channel("tuki-presence", { config: { presence: { key: uid } } });
+    pc.on("presence", { event: "sync" }, () => { const s = pc.presenceState(), o = {}; Object.keys(s).forEach(k => { o[k] = s[k][s[k].length - 1]; }); setOnline(o); })
+      .subscribe(st => { if (st === "SUBSCRIBED") { presRef.current = pc; pc.track({ status: me.status, song: musicLine }); } });
+    return () => { presRef.current = null; sb.removeChannel(pc); };
+  }, [uid]);
+  useEffect(() => { if (presRef.current) presRef.current.track({ status: me.status, song: musicLine }); }, [me.status, musicLine]);
+  // Sincronización de música por Broadcast (instantánea) + latido del anfitrión cada 3 s para corregir desfases
+  hbRef.current = (h) => { const c = stRef.current; if (!c.playing || c.curId !== h.id) return; const t = h.pos + 0.15; if (Math.abs(c.pos - t) > 1.5) { setPos(Math.floor(t)); try { ytRef.current.seekTo(t, true); } catch (e) {} } };
+  useEffect(() => {
+    if (!sb || !uid || !room) return;
+    const ch = sb.channel("sync-" + room.id, { config: { broadcast: { self: false } } })
+      .on("broadcast", { event: "state" }, ({ payload }) => { if (payload && payload.updated_by !== uid) applyRef.current(payload, true); })
+      .on("broadcast", { event: "hb" }, ({ payload }) => hbRef.current(payload))
+      .subscribe(s => { bcRef.current = s === "SUBSCRIBED" ? ch : null; });
+    return () => { bcRef.current = null; sb.removeChannel(ch); };
+  }, [uid, room && room.id]);
+  const iAmHost = !!(room && room.members.some(m => m.uid === uid && m.host));
+  useEffect(() => {
+    if (!iAmHost) return;
+    const i = setInterval(() => { const c = stRef.current; if (bcRef.current && c.playing && c.curId) bcRef.current.send({ type: "broadcast", event: "hb", payload: { id: c.curId, pos: c.pos } }); }, 3000);
+    return () => clearInterval(i);
+  }, [iAmHost]);
   const artists = [...new Set(CATALOG.map(c => c.a))];
   const hres = CATALOG.filter(c => (!hArt || c.a === hArt) && (c.t + " " + c.a).toLowerCase().includes(hq.trim().toLowerCase()));
   const navBtn = ([l, ic, fn]) => (
@@ -441,9 +873,11 @@ function App() {
 
   return (
     <div className="h-full flex flex-col relative overflow-hidden" style={{ background: "radial-gradient(1200px 600px at 50% -10%, rgb(var(--glow)) 0%, rgb(var(--ink)) 60%)" }}>
+      <div aria-hidden="true" className="fixed -left-[9999px] top-0 w-[200px] h-[200px] overflow-hidden pointer-events-none"><div id="tuki-yt" /></div>
+
       {/* Barra superior */}
       <header className="flex items-center gap-3 px-4 pt-4 pb-2 z-20">
-        <button onClick={() => setMenu(true)} className={`${btn} w-11 h-11 bg-surf border border-line`} aria-label="Abrir menú"><Ic d={P.menu} /></button>
+        <button onClick={() => setMenu(true)} className={`${btn} relative w-11 h-11 bg-surf border border-line`} aria-label={dmUnread ? `Abrir menú, ${dmUnread} mensajes sin leer` : "Abrir menú"}><Ic d={P.menu} />{dmUnread > 0 && <Badge n={dmUnread} cls="absolute -top-1.5 -right-1.5 ring-2 ring-ink" />}</button>
         <button onClick={() => setMode("start")} className="font-extrabold tracking-tight text-lg rounded-lg px-1 hover:text-acc3 transition-colors" aria-label="Ir al inicio">tuki</button>
         {room && (
           <button onClick={() => setModal("sala")} className="ml-1 flex items-center gap-2 px-3 h-9 rounded-full bg-surf border border-line text-sm hover:bg-surf2 transition-colors max-w-[50vw]" aria-label="Abrir mi sala">
@@ -463,14 +897,14 @@ function App() {
               <div>
                 <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight leading-[1.05]">Disfruta con<br />tus panas tuki</h1>
               </div>
-              <SearchBox onAdd={add} big queueIds={queue.map(x => x.id)} />
+              <SearchBox onAdd={add} onPlay={playNowSong} big queueIds={queue.map(x => x.id)} />
               <button onClick={() => { setTab("off"); setModal("ajustes"); }} className="flex items-center gap-3 px-5 py-3 rounded-2xl border border-dashed border-line2 text-tx3 hover:border-acc hover:text-hi transition-colors">
                 <Ic d={P.download} /><span className="text-sm">Música sin conexión</span>
               </button>
             </div>
           ) : cur ? (
             <div className="flex flex-col items-center gap-5 w-full">
-              <div className={`relative aspect-square w-[min(52vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur.h)}>
+              <div className={`relative aspect-square w-[min(52vh,100%,420px)] rounded-full shadow-2xl shadow-black/60 ${playing ? "spin" : ""}`} style={art(cur)}>
                 <span className="absolute inset-[38%] rounded-full bg-ink border border-hov/10" />
               </div>
               <div className="min-w-0 max-w-full">
@@ -489,7 +923,7 @@ function App() {
         {/* Panel derecho */}
         {showPanel && (
           <aside className="hidden md:flex w-[340px] shrink-0 flex-col gap-3 rounded-3xl bg-panel/90 border border-line p-4 min-h-0">
-            <SearchBox onAdd={add} queueIds={queue.map(x => x.id)} />
+            <SearchBox onAdd={add} onPlay={playNowSong} queueIds={queue.map(x => x.id)} />
             <div className="flex items-baseline justify-between px-1 pt-1">
               <h2 className="font-semibold">En la cola</h2><span className="text-xs text-mut">{queue.length} canciones</span>
             </div>
@@ -497,8 +931,8 @@ function App() {
               {queue.map((s, i) => (
                 <li key={s.id} className={`group flex items-center gap-3 p-2 rounded-xl ${i === idx ? "bg-surf2" : "hover:bg-surf"}`}>
                   <button onClick={() => jumpTo(i)} className="flex items-center gap-3 min-w-0 flex-1 text-left" aria-label={`Reproducir ${s.t}`}>
-                    <span className="w-11 h-11 rounded-lg shrink-0 grid place-items-center" style={art(s.h)}>{i === idx && playing && <Ic d={P.note} s={16} className="text-white drop-shadow" />}</span>
-                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${i === idx ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
+                    <span className="w-11 h-11 rounded-lg shrink-0 grid place-items-center" style={art(s)}>{i === idx && playing && <Ic d={P.note} s={16} className="text-white drop-shadow" />}</span>
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${i === idx ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a}{s.d ? ` · ${s.d}` : ""}</span></span>
                   </button>
                   <button onClick={() => remove(s.id)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar ${s.t} de la cola`}><Ic d={P.trash} s={18} /></button>
                 </li>
@@ -527,11 +961,16 @@ function App() {
           <div className="flex items-center gap-3 min-w-0">
           {/* Chat */}
           <div className="relative flex items-center gap-2 mr-auto shrink-0">
-            <button onClick={() => { setChat(v => !v); setMeOpen(false); }} aria-label="Chat" className={`order-2 flex items-center gap-2 px-3 h-9 rounded-full border transition-colors ${chat ? "bg-acc text-onacc border-transparent" : "border-line bg-surf hover:bg-surf2"}`} aria-expanded={chat}>
+            <button onClick={() => { setChat(v => !v); setMeOpen(false); askNotif(); }} aria-label={totalUnread ? `Chat, ${totalUnread} sin leer` : "Chat"} className={`order-2 relative flex items-center gap-2 px-3 h-9 rounded-full border transition-colors ${chat ? "bg-acc text-onacc border-transparent" : "border-line bg-surf hover:bg-surf2"}`} aria-expanded={chat}>
               <Ic d={P.chat} s={16} /><span className="hidden sm:inline text-sm font-semibold">Chat</span>
+              {totalUnread > 0 && !chat && <Badge n={totalUnread} cls="absolute -top-2 -right-2 ring-2 ring-panel" />}
             </button>
             {chat && (
               <div className="absolute bottom-full mb-3 left-0 w-[min(320px,calc(100vw-2rem))] rounded-2xl bg-surf border border-line shadow-2xl shadow-black/60 overflow-hidden">
+                <div className="flex gap-1 p-1.5 border-b border-line" role="tablist">
+                  {[["sala", "Sala", roomUnread], ["priv", "Privados", dmUnread]].map(([k, l, n]) => <button key={k} role="tab" aria-selected={chatTab === k} onClick={() => setChatTab(k)} className={`flex-1 flex items-center justify-center gap-2 py-1.5 rounded-xl text-sm font-semibold transition-colors ${chatTab === k ? "bg-surf2 text-hi" : "text-mut hover:bg-surf2"}`}>{l}{n > 0 && <Badge n={n} />}</button>)}
+                </div>
+                {chatTab === "sala" ? (<>
                 <div className="flex items-center justify-between px-4 py-3 border-b border-line">
                   <span className="font-semibold text-sm">Chat de la sala</span>
                   <button onClick={() => { setSound(v => !v); }} role="switch" aria-checked={sound} className="flex items-center gap-2 text-xs text-tx3 hover:text-hi">
@@ -546,6 +985,17 @@ function App() {
                   <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Escribe a tus panas" className="flex-1 bg-ink rounded-full px-4 py-2 text-sm outline-none placeholder:text-mut2" />
                   <button className={`${btn} w-9 h-9 bg-acc text-onacc`} aria-label="Enviar"><Ic d={P.send} s={16} /></button>
                 </form>
+                </>) : (
+                  <ul className="h-[13.5rem] overflow-y-auto p-1.5">
+                    {[...friends].sort((a, b) => lastTs(b) - lastTs(a)).map(f => { const l = dms[f.uid] || [], last = l[l.length - 1], n = unreadOf(f.uid); return (
+                      <li key={f.uid}><button onClick={() => setDm(f)} className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-surf2 text-left">
+                        <span className="relative shrink-0"><Av u={f} cls="w-9 h-9" /><span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-surf ${dotCls(f)}`} /></span>
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{f.name}</span><span className={`block truncate text-xs ${n ? "text-tx font-semibold" : "text-mut"}`}>{last ? (last.sender_id === uid ? "Tú: " : "") + last.text : "Escríbele algo"}</span></span>
+                        {n > 0 && <Badge n={n} />}
+                      </button></li>); })}
+                    {!friends.length && <li className="text-sm text-mut px-2 py-10 text-center">Agrega amigos desde el menú para chatear.</li>}
+                  </ul>
+                )}
               </div>
             )}
             {/* Perfil y estado */}
@@ -595,7 +1045,7 @@ function App() {
           </div>
             {!playingMode && cur && (
               <button onClick={() => setMode("playing")} className="hidden min-[1100px]:flex items-center gap-2 min-w-0 w-48 text-left rounded-xl p-1 hover:bg-surf2 transition-colors" aria-label="Abrir el reproductor">
-                <span className="w-9 h-9 rounded-lg shrink-0 grid place-items-center" style={art(cur.h)}>{playing && <Ic d={P.note} s={14} className="text-white drop-shadow" />}</span>
+                <span className="w-9 h-9 rounded-lg shrink-0 grid place-items-center" style={art(cur)}>{playing && <Ic d={P.note} s={14} className="text-white drop-shadow" />}</span>
                 <span className="min-w-0"><span className="block truncate text-sm font-semibold">{cur.t}</span><span className="block truncate text-xs text-mut">{cur.a}</span></span>
               </button>
             )}
@@ -615,9 +1065,9 @@ function App() {
               </div>
             </div>
             <div className="w-full flex items-center gap-2 text-[11px] text-mut tabular-nums">
-              <span className="w-8 text-right">{fmt(cur ? Math.min(pos, secs(cur.d)) : 0)}</span>
-              <input type="range" min="0" max={cur ? secs(cur.d) : 1} value={cur ? Math.min(pos, secs(cur.d)) : 0} disabled={!cur} onChange={e => setPos(+e.target.value)} style={{ "--p": cur ? `${Math.min(100, pos / secs(cur.d) * 100)}%` : "0%" }} className="slim flex-1 min-w-0" aria-label="Progreso" />
-              <span className="w-8">{cur ? cur.d : "0:00"}</span>
+              <span className="w-8 text-right">{fmt(cur ? Math.min(pos, curDur) : 0)}</span>
+              <input type="range" min="0" max={cur ? curDur : 1} value={cur ? Math.min(pos, curDur) : 0} disabled={!cur} onChange={e => seekTo(+e.target.value)} style={{ "--p": cur ? `${Math.min(100, pos / (curDur || 1) * 100)}%` : "0%" }} className="slim flex-1 min-w-0" aria-label="Progreso" />
+              <span className="w-8">{cur ? fmt(curDur) : "0:00"}</span>
             </div>
           </div>
 
@@ -632,7 +1082,7 @@ function App() {
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setPlView(null)}>
           <div className="w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl bg-surf border border-line" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={plV.name}>
             <div className="flex items-center gap-3 p-5 pb-3">
-              <span className="w-14 h-14 rounded-xl shrink-0" style={art(plV.h)} />
+              <span className="w-14 h-14 rounded-xl shrink-0" style={art(plV)} />
               <div className="min-w-0 flex-1"><h2 className="text-xl font-bold truncate">{plV.name}</h2><div className="text-sm text-mut">{plSongs.length} canciones</div></div>
               <button onClick={() => setPlView(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
@@ -640,8 +1090,8 @@ function App() {
               {plSongs.map(s => (
                 <li key={s.id} className="p-2 rounded-xl hover:bg-surf2">
                   <div className="flex items-center gap-3">
-                    <span className="w-11 h-11 rounded-lg shrink-0" style={art(s.h)} />
-                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${cur && cur.id === s.id ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
+                    <span className="w-11 h-11 rounded-lg shrink-0" style={art(s)} />
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${cur && cur.id === s.id ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a}{s.d ? ` · ${s.d}` : ""}</span></span>
                     {cur && cur.id === s.id && <span className="text-xs text-acc3">Sonando</span>}
                   </div>
                   <div className="flex flex-wrap gap-1.5 mt-2 pl-14">
@@ -675,7 +1125,7 @@ function App() {
               {playlists.map(pl => (
                 <li key={pl.id}>
                   <button tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); setPlView(pl.id); }} className="w-full flex items-center gap-3 px-2 py-2 rounded-xl text-left hover:bg-surf2 transition-colors">
-                    <span className="w-10 h-10 rounded-lg shrink-0" style={art(pl.h)} />
+                    <span className="w-10 h-10 rounded-lg shrink-0" style={art(pl)} />
                     <span className="min-w-0 flex-1"><span className="block truncate text-sm">{pl.name}</span><span className="block text-xs text-mut">{pl.ids.length} canciones</span></span>
                   </button>
                 </li>
@@ -708,7 +1158,7 @@ function App() {
         <div className="fixed inset-0 z-[66] grid place-items-center bg-black/60 p-4" onClick={() => setDelOff(null)}>
           <div className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="alertdialog" aria-label="Confirmar quitar descarga">
             <h3 className="font-bold text-lg">¿Eliminar descarga?</h3>
-            <p className="mt-2 text-sm text-tx3"><span className="text-hi font-semibold">“{delOff.t}”</span> de {delOff.a} se quitará de tu música sin conexión. Podrás volver a descargarla cuando quieras.</p>
+            <p className="mt-2 text-sm text-tx3"><span className="text-hi font-semibold">“{delOff.t}”</span> de {delOff.a} se borrará de este equipo. Tendrás que volver a agregar el archivo para escucharlo.</p>
             <div className="flex gap-2 mt-5">
               <button autoFocus onClick={() => setDelOff(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
               <button onClick={() => { rmOffline(delOff.id); setDelOff(null); }} className="flex-1 py-2.5 rounded-xl bg-negb text-onneg font-semibold hover:opacity-90">Eliminar</button>
@@ -722,11 +1172,23 @@ function App() {
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-surf border border-line p-5" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Perfil">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-bold">{acct ? "Perfil" : aView === "forgot" ? "Recuperar contraseña" : "Tu cuenta"}</h2>
+              <h2 className="text-xl font-bold">{recovering ? "Nueva contraseña" : acct ? "Perfil" : aView === "forgot" ? "Recuperar contraseña" : aView === "confirm" ? "Revisa tu correo" : "Tu cuenta"}</h2>
               <button onClick={() => setModal(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
             </div>
 
-            {acct ? (
+            {!authReady ? (
+              <p className="text-sm text-mut py-10 text-center">Cargando tu sesión…</p>
+            ) : recovering ? (
+              <form onSubmit={doRecover}>
+                <p className="text-sm text-mut mb-4">Elige una contraseña nueva para tu cuenta.</p>
+                <label className={lab} htmlFor="rc1">Contraseña nueva <span className="text-mut2">(mínimo 8 caracteres)</span></label>
+                <input id="rc1" type="password" autoFocus autoComplete="new-password" value={pf.np} onChange={e => setP("np", e.target.value)} className={`${inp} mb-3`} />
+                <label className={lab} htmlFor="rc2">Confirmar contraseña nueva</label>
+                <input id="rc2" type="password" autoComplete="new-password" value={pf.np2} onChange={e => setP("np2", e.target.value)} className={inp} />
+                <p className="min-h-5 mt-2 text-sm text-neg">{pErr.pass}</p>
+                <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Guardando…" : "Guardar contraseña"}</button>
+              </form>
+            ) : acct ? (
               <div>
                 <div className="flex flex-col items-center text-center py-4">
                   <Av u={acct} cls="w-20 h-20" />
@@ -744,7 +1206,7 @@ function App() {
                     <label className={lab} htmlFor="np2">Confirmar contraseña nueva</label>
                     <input id="np2" type="password" autoComplete="new-password" value={pf.np2} onChange={e => setP("np2", e.target.value)} className={inp} />
                     <p className="min-h-5 mt-2 text-sm text-neg">{pErr.pass}</p>
-                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Guardar contraseña</button>
+                    <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Guardando…" : "Guardar contraseña"}</button>
                   </form>
                 ) : (
                   <div className="space-y-5 mb-5">
@@ -763,32 +1225,23 @@ function App() {
 
                     <div>
                       <div className="text-sm font-semibold mb-1">Nombre de usuario</div>
-                      <p className="text-xs text-mut mb-2">{lockMs > 0 ? `Podrás cambiarlo de nuevo en ${fmtLock(lockMs)}.` : "Puedes cambiarlo una vez cada 48 horas. Lo confirmaremos por correo."}</p>
-                      {!codeSent ? (
-                        <form onSubmit={sendCode} className="flex gap-2">
-                          <input value={pf.name} maxLength={16} disabled={lockMs > 0} onChange={e => setP("name", e.target.value)} placeholder={acct.name} aria-label="Nuevo nombre de usuario" className={`${inp} disabled:opacity-50`} />
-                          <button disabled={lockMs > 0} className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-40 disabled:cursor-not-allowed">Cambiar</button>
-                        </form>
-                      ) : (
-                        <form onSubmit={confirmName}>
-                          <p className="text-sm text-tx2 mb-2">Enviamos un código de 6 dígitos a {maskMail(acct.email)}. Escríbelo para confirmar el cambio a <span className="font-semibold text-hi">{pf.name.trim()}</span>.</p>
-                          <div className="flex gap-2">
-                            <input autoFocus inputMode="numeric" maxLength={6} value={pf.code} onChange={e => setP("code", e.target.value.replace(/\D/g, ""))} placeholder="000000" aria-label="Código de confirmación" className={`${inp} tracking-widest`} />
-                            <button className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Confirmar</button>
-                          </div>
-                          <div className="flex justify-between mt-2 text-xs">
-                            <span className="text-mut2">Demo: el código es {codeSent}</span>
-                            <button type="button" onClick={() => { setCodeSent(null); setP("code", ""); }} className="text-mut hover:text-hi">Cancelar</button>
-                          </div>
-                        </form>
-                      )}
+                      <p className="text-xs text-mut mb-2">{lockMs > 0 ? `Podrás cambiarlo de nuevo en ${fmtLock(lockMs)}.` : "Puedes cambiarlo una vez cada 48 horas."}</p>
+                      <form onSubmit={changeName} className="flex gap-2">
+                        <input value={pf.name} maxLength={16} disabled={lockMs > 0} onChange={e => setP("name", e.target.value)} placeholder={acct.name} aria-label="Nuevo nombre de usuario" className={`${inp} disabled:opacity-50`} />
+                        <button disabled={lockMs > 0 || busy} className="px-4 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-40 disabled:cursor-not-allowed">Cambiar</button>
+                      </form>
                       <p className="min-h-5 mt-1 text-sm text-neg">{pErr.name}</p>
                     </div>
 
-                    <button onClick={() => { setPv("pass"); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); setPErr({}); }} className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-line hover:bg-surf2 text-sm transition-colors">Cambiar contraseña<Ic d="M9 6l6 6-6 6" s={16} className="text-mut" /></button>
+                    {acct.hasPw && <button onClick={() => { setPv("pass"); setPf(f => ({ ...f, cp: "", np: "", np2: "" })); setPErr({}); }} className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-line hover:bg-surf2 text-sm transition-colors">Cambiar contraseña<Ic d="M9 6l6 6-6 6" s={16} className="text-mut" /></button>}
                   </div>
                 )}
                 <button onClick={logout} className="mt-2 w-full py-3 rounded-2xl border border-line text-neg hover:bg-hov/5 transition-colors">Cerrar sesión</button>
+              </div>
+            ) : aView === "confirm" ? (
+              <div>
+                <p className="text-sm text-tx2">Te enviamos un correo a <span className="font-semibold text-hi">{sentTo}</span>. Abre el enlace para confirmar tu cuenta y volverás aquí con la sesión iniciada. Revisa también la carpeta de spam.</p>
+                <button onClick={() => goAuth("login")} className="mt-5 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Ir a iniciar sesión</button>
               </div>
             ) : aView === "forgot" ? (
               aSent ? (
@@ -802,7 +1255,7 @@ function App() {
                   <label className={lab} htmlFor="fe">Correo electrónico</label>
                   <input id="fe" type="email" autoFocus autoComplete="email" value={af.email} onChange={e => setF("email", e.target.value)} placeholder="tucorreo@gmail.com" className={inp} />
                   <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
-                  <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Enviar enlace</button>
+                  <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Enviando…" : "Enviar enlace"}</button>
                   <button type="button" onClick={() => goAuth("login")} className="mt-2 w-full py-2.5 rounded-xl text-sm text-mut hover:text-hi">Volver</button>
                 </form>
               )
@@ -812,8 +1265,8 @@ function App() {
 
                 {aView === "login" ? (
                   <form onSubmit={doLogin}>
-                    <label className={lab} htmlFor="li">Correo o nombre de usuario</label>
-                    <input id="li" autoFocus autoComplete="username" value={af.ident} onChange={e => setF("ident", e.target.value)} placeholder="tucorreo@gmail.com o shoso" className={`${inp} mb-3`} />
+                    <label className={lab} htmlFor="li">Correo electrónico</label>
+                    <input id="li" type="email" autoFocus autoComplete="email" value={af.ident} onChange={e => setF("ident", e.target.value)} placeholder="tucorreo@gmail.com" className={`${inp} mb-3`} />
                     <label className={lab} htmlFor="lp">Contraseña</label>
                     <input id="lp" type={showPw ? "text" : "password"} autoComplete="current-password" value={af.pass} onChange={e => setF("pass", e.target.value)} className={inp} />
                     <div className="flex items-center justify-between mt-2">
@@ -821,7 +1274,7 @@ function App() {
                       <button type="button" onClick={() => goAuth("forgot")} className="text-sm text-acc3 hover:underline">Olvidé mi contraseña</button>
                     </div>
                     <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
-                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Iniciar sesión</button>
+                    <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Entrando…" : "Iniciar sesión"}</button>
                   </form>
                 ) : (
                   <form onSubmit={doRegister}>
@@ -837,8 +1290,14 @@ function App() {
                     <input id="rp2" type={showPw ? "text" : "password"} autoComplete="new-password" value={af.pass2} onChange={e => setF("pass2", e.target.value)} className={inp} />
                     <button type="button" onClick={() => setShowPw(v => !v)} className="mt-2 text-xs text-mut hover:text-hi">{showPw ? "Ocultar contraseñas" : "Mostrar contraseñas"}</button>
                     <p className="h-5 mt-2 text-sm text-neg">{aErr}</p>
-                    <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear cuenta</button>
+                    <button type="submit" disabled={busy} className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 disabled:opacity-60 transition-colors">{busy ? "Creando…" : "Crear cuenta"}</button>
                   </form>
+                )}
+                {AUTH_PROVIDERS.length > 0 && (
+                  <div className="mt-5">
+                    <div className="flex items-center gap-3 text-xs text-mut2"><span className="h-px flex-1 bg-line" />o continúa con<span className="h-px flex-1 bg-line" /></div>
+                    <div className="flex gap-2 mt-3">{AUTH_PROVIDERS.map(([k, l]) => <button key={k} type="button" onClick={() => doOAuth(k)} className="flex-1 py-2.5 rounded-xl border border-line text-sm hover:bg-surf2 transition-colors">{l}</button>)}</div>
+                  </div>
                 )}
               </div>
             )}
@@ -931,17 +1390,28 @@ function App() {
 
               {tab === "off" && (
                 <div>
-                  <p className="text-sm text-mut mb-4">Canciones guardadas en este equipo para escuchar sin internet.</p>
+                  <div className="flex items-center gap-3 mb-4 rounded-2xl bg-surf2 border border-line p-3">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${online ? "bg-ok" : "bg-negb"}`} />
+                    <span className="flex-1 min-w-0 text-sm">{online ? "Con conexión" : "Sin conexión · lo guardado sigue sonando"}</span>
+                    {installEv ? <button onClick={installApp} className="px-3 py-1.5 rounded-lg bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Instalar app</button>
+                      : (matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? <span className="text-xs text-ok">App instalada</span>
+                      : <span className="text-xs text-mut text-right">Menú del navegador → Instalar</span>}
+                  </div>
+                  <p className="text-sm text-mut mb-3">Tus archivos de audio (MP3, M4A, WAV, OGG…) se guardan en este equipo y suenan sin internet. Las canciones de YouTube siempre necesitan conexión.</p>
+                  <label className="flex items-center justify-center gap-2 w-full py-3 mb-3 rounded-2xl border border-dashed border-line2 text-sm text-tx3 hover:border-acc hover:text-hi focus-within:border-acc cursor-pointer transition-colors" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addLocal([...e.dataTransfer.files]); }}>
+                    <Ic d={P.download} s={16} />Agregar archivos de audio
+                    <input type="file" accept="audio/*,.mp3,.m4a,.flac,.opus" multiple className="sr-only" onChange={e => { addLocal([...e.target.files]); e.target.value = ""; }} />
+                  </label>
                   <ul className="space-y-1">
-                    {offIds.map(id => CATALOG.find(c => c.id === id)).filter(Boolean).map(s => (
+                    {loc.map(s => (
                       <li key={s.id} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
-                        <span className="w-11 h-11 rounded-lg shrink-0" style={art(s.h)} />
+                        <span className="w-11 h-11 rounded-lg shrink-0" style={art(s)} />
                         <span className="min-w-0 flex-1"><span className="block truncate text-sm">{s.t}</span><span className="block truncate text-xs text-mut">{s.a} · {s.d}</span></span>
-                        <button onClick={() => { add(s); setModal(null); }} className="w-9 h-9 grid place-items-center rounded-full text-acc3 hover:bg-hov/10" aria-label={`Reproducir ${s.t}`}><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
-                        <button onClick={() => setDelOff(s)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar descarga de ${s.t}`} title="Quitar descarga"><Ic d={P.x} s={17} /></button>
+                        <button onClick={() => playLocal(s)} className="w-9 h-9 grid place-items-center rounded-full text-acc3 hover:bg-hov/10" aria-label={`Reproducir ${s.t}`}><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
+                        <button onClick={() => setDelOff(s)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar ${s.t} de este equipo`} title="Quitar"><Ic d={P.x} s={17} /></button>
                       </li>
                     ))}
-                    {offIds.length === 0 && <li className="text-sm text-mut text-center py-10">Aún no tienes música descargada. Pulsa el ícono de descarga mientras suena una canción para guardarla.</li>}
+                    {loc.length === 0 && <li className="text-sm text-mut text-center py-8">Aún no hay archivos guardados. Agrega los tuyos y quedarán disponibles sin conexión.</li>}
                   </ul>
                 </div>
               )}
@@ -994,24 +1464,24 @@ function App() {
             </div>
             <p className="text-xs text-mut mb-5">{rPriv ? "Solo tus amigos la ven y tienen que solicitar entrar. Tú decides si los aceptas." : "Solo tus amigos la ven y pueden unirse directamente."}</p>
             <div className="flex items-baseline justify-between mb-2">
-              <span className="text-sm text-tx3">Invitar amigos conectados</span>
+              <span className="text-sm text-tx3">Invitar amigos</span>
               <span className="text-xs text-mut tabular-nums">{1 + rInv.length}/6 personas</span>
             </div>
             <ul className="space-y-1 mb-3">
-              {friends.map(f => {
-                const k = fKey(f), sel = rInv.includes(k), dis = !f.on || (!sel && rInv.length >= 5);
+              {sortedFriends.map(f => {
+                const k = fKey(f), sel = rInv.includes(k), on = !!presOf(f), dis = !sel && rInv.length >= 5;
                 return (
                   <li key={k}>
                     <button type="button" disabled={dis} onClick={() => toggleInv(k)} aria-pressed={sel} className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${sel ? "bg-surf2" : "hover:bg-surf2"} disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed`}>
-                      <span className="w-9 h-9 rounded-full shrink-0" style={art(f.h)} />
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${f.on ? "text-ok" : "text-mut"}`}>{f.on ? "Conectado" : "Desconectado"}</span></span>
+                      <span className="w-9 h-9 rounded-full shrink-0" style={art(f)} />
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className={`block text-xs ${on ? "text-ok" : "text-mut"}`}>{on ? "Conectado · le llega al instante" : "Desconectado · la verá al entrar"}</span></span>
                       <span className={`w-5 h-5 rounded-md border grid place-items-center ${sel ? "bg-acc border-transparent text-onacc" : "border-line2"}`}>{sel && <Ic d="M5 12l5 5L20 7" s={14} />}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <p className="text-xs text-mut mb-2">Cada invitado recibe una solicitud y puede rechazarla. También puedes crear la sala sin invitar a nadie y compartir el enlace.</p>
+            <p className="text-xs text-mut mb-2">A cada invitado le aparece al instante en su Tuki, con un botón para unirse. No hace falta copiar ningún enlace.</p>
             <p className="h-5 text-sm text-neg">{rErr}</p>
             <button type="submit" className="mt-1 w-full py-3 rounded-2xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Crear sala</button>
           </form>
@@ -1028,9 +1498,19 @@ function App() {
             </div>
             <p className="text-sm text-mut mb-4"><span className="px-2 py-0.5 rounded-full bg-surf2 text-acc3 text-xs font-semibold mr-2">{room.priv ? "Privada" : "Pública"}</span>{room.priv ? "Tus amigos solicitan entrar y tú decides." : "Tus amigos pueden entrar directamente."}</p>
 
-            <div className="text-sm text-tx3 mb-1">Enlace para compartir</div>
+            <div className="flex items-baseline justify-between mb-2"><span className="text-sm font-semibold">Invitar amigos</span><span className="text-xs text-mut">les llega al instante</span></div>
+            <ul className="space-y-1 mb-5 max-h-48 overflow-y-auto">
+              {sortedFriends.map(f => { const inRoom = room.members.some(m => m.uid === f.uid), iv = room.invites.find(x => x.uid === f.uid), k2 = inRoom || (iv && iv.status === "joined") ? "in" : iv && iv.status === "pending" ? "pend" : "free"; return (
+                <li key={f.uid} className="flex items-center gap-3 p-2 rounded-xl">
+                  <span className="relative shrink-0"><Av u={f} cls="w-9 h-9" /><span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-surf ${dotCls(f)}`} /></span>
+                  <span className="flex-1 min-w-0"><span className="block truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span><span className="block text-xs text-mut">{presOf(f) ? "Conectado" : "Desconectado"}</span></span>
+                  {k2 === "in" ? <span className="text-xs text-ok">En la sala</span> : k2 === "pend" ? <span className="text-xs text-mut">Enviada ✓</span> : <button onClick={() => inviteFriend(f)} className="px-3 py-1.5 rounded-lg text-sm bg-acc text-onacc font-semibold hover:bg-acc2">{iv && iv.status === "declined" ? "Reinvitar" : "Invitar"}</button>}
+                </li>); })}
+              {!friends.length && <li className="text-sm text-mut px-2 py-3">Agrega amigos desde el menú para invitarlos.</li>}
+            </ul>
+            <div className="text-sm text-tx3 mb-1">O comparte el enlace</div>
             <div className="flex items-center gap-2 mb-5">
-              <div className="flex-1 min-w-0 truncate bg-ink border border-line rounded-xl px-4 py-2.5 text-sm">https://{room.url}</div>
+              <div className="flex-1 min-w-0 truncate bg-ink border border-line rounded-xl px-4 py-2.5 text-sm">{room.url}</div>
               <button onClick={copyUrl} className="px-4 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Copiar</button>
             </div>
 
@@ -1040,7 +1520,7 @@ function App() {
                 <ul className="space-y-1">
                   {room.requests.map(p => (
                     <li key={fKey(p)} className="flex items-center gap-3 p-2 rounded-xl bg-surf2">
-                      <span className="w-9 h-9 rounded-full shrink-0" style={art(p.h)} />
+                      <span className="w-9 h-9 rounded-full shrink-0" style={art(p)} />
                       <span className="flex-1 min-w-0 truncate text-sm">{p.name} <span className="text-mut">#{p.id}</span></span>
                       <button onClick={() => resolveReq(p, false)} className="px-3 py-1.5 rounded-lg text-sm text-tx3 hover:bg-hov/5">Rechazar</button>
                       <button onClick={() => resolveReq(p, true)} className="px-3 py-1.5 rounded-lg text-sm bg-acc text-onacc font-semibold hover:bg-acc2">Aceptar</button>
@@ -1054,7 +1534,7 @@ function App() {
             <ul className="space-y-1 mb-5">
               {room.members.map(m => (
                 <li key={m.name + (m.id || "")} className="flex items-center gap-3 p-2 rounded-xl">
-                  <span className="w-9 h-9 rounded-full shrink-0" style={art(m.h)} />
+                  <span className="w-9 h-9 rounded-full shrink-0" style={art(m)} />
                   <span className="flex-1 min-w-0 truncate text-sm">{m.name}{m.id && <span className="text-mut"> #{m.id}</span>}</span>
                   {m.host && <span className="text-xs text-mut">Anfitrión</span>}
                 </li>
@@ -1067,7 +1547,7 @@ function App() {
                 <ul className="space-y-1">
                   {room.invites.map(f => (
                     <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl">
-                      <span className="w-9 h-9 rounded-full shrink-0" style={art(f.h)} />
+                      <span className="w-9 h-9 rounded-full shrink-0" style={art(f)} />
                       <span className="flex-1 min-w-0 truncate text-sm">{f.name} <span className="text-mut">#{f.id}</span></span>
                       <span className={`text-xs ${f.status === "joined" ? "text-ok" : f.status === "declined" ? "text-neg" : "text-mut"}`}>{f.status === "joined" ? "Aceptó" : f.status === "declined" ? "Rechazó" : "Esperando respuesta"}</span>
                     </li>
@@ -1093,9 +1573,9 @@ function App() {
             <ul className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2 space-y-1">
               {friends.map(f => (
                 <li key={fKey(f)} className="flex items-center gap-3 p-2 rounded-xl hover:bg-surf2">
-                  <span className="w-10 h-10 rounded-full shrink-0" style={art(f.h)} />
-                  <span className="min-w-0 flex-1 truncate">{f.name} <span className="text-sm text-mut">#{f.id}</span></span>
-                  <button onClick={() => setDm(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-acc3 hover:bg-hov/5" aria-label={`Chat privado con ${f.name}`} title="Chat privado"><Ic d={P.chat} s={17} /></button>
+                  <span className="relative shrink-0"><Av u={f} cls="w-10 h-10" /><span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ring-2 ring-surf ${dotCls(f)}`} /></span>
+                  <span className="min-w-0 flex-1"><span className="block truncate">{f.name} <span className="text-sm text-mut">#{f.id}</span></span><span className={`block truncate text-xs ${presOf(f) ? "text-acc3" : "text-mut2"}`}>{presOf(f) ? (presOf(f).song ? `♪ ${presOf(f).song}` : (STATUS.find(x => x.id === presOf(f).status) || STATUS[0]).n) : "Desconectado"}</span></span>
+                  <button onClick={() => setDm(f)} className="relative w-9 h-9 grid place-items-center rounded-full text-mut hover:text-acc3 hover:bg-hov/5" aria-label={`Chat privado con ${f.name}`} title="Chat privado"><Ic d={P.chat} s={17} />{unreadOf(f.uid) > 0 && <Badge n={unreadOf(f.uid)} cls="absolute -top-1 -right-1" />}</button>
                   <button onClick={() => setDelF(f)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Eliminar a ${f.name}`} title="Eliminar amigo"><Ic d={P.x} s={17} /></button>
                 </li>
               ))}
@@ -1129,17 +1609,17 @@ function App() {
       )}
 
       {/* Chat privado */}
-      {modal === "amigos" && dm && (
+      {dm && (
         <div className="fixed inset-0 z-[65] grid place-items-center bg-black/50 p-4" onClick={() => setDm(null)}>
           <div className="w-full max-w-sm rounded-3xl bg-surf2 border border-line2 overflow-hidden shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-label={`Chat privado con ${dm.name}`}>
             <div className="flex items-center gap-3 px-4 py-3 border-b border-line2">
-              <span className="w-8 h-8 rounded-full" style={art(dm.h)} />
+              <span className="w-8 h-8 rounded-full" style={art(dm)} />
               <span className="flex-1 font-semibold truncate">{dm.name} <span className="text-sm font-normal text-mut">#{dm.id}</span></span>
               <button onClick={() => setDm(null)} className={`${btn} w-8 h-8`} aria-label="Cerrar chat privado"><Ic d={P.x} s={18} /></button>
             </div>
             <div ref={dmEnd} className="h-64 overflow-y-auto px-4 py-3 space-y-2 text-sm">
-              {(dms[fKey(dm)] || []).map((m, i, arr) => <React.Fragment key={i}>{(i === 0 || m.day !== arr[i - 1].day) && m.day && <div className="text-center text-xs text-mut2 py-1">{m.day}</div>}<div><span className={`font-semibold ${m.who === "Tú" ? "text-acc3" : "text-nick"}`}>{m.who}</span> <span className="text-tx2">{m.text}</span> {m.t && <span className="text-xs text-mut2 ml-1">{m.t}</span>}</div></React.Fragment>)}
-              {!(dms[fKey(dm)] || []).length && <div className="text-mut text-center pt-16">Aquí empieza tu chat con {dm.name}.</div>}
+              {dmList(dm).map((m, i, arr) => <React.Fragment key={i}>{(i === 0 || m.day !== arr[i - 1].day) && m.day && <div className="text-center text-xs text-mut2 py-1">{m.day}</div>}<div><span className={`font-semibold ${m.who === "Tú" ? "text-acc3" : "text-nick"}`}>{m.who}</span> <span className="text-tx2">{m.text}</span> {m.t && <span className="text-xs text-mut2 ml-1">{m.t}</span>}</div></React.Fragment>)}
+              {!dmList(dm).length && <div className="text-mut text-center pt-16">Aquí empieza tu chat con {dm.name}.</div>}
             </div>
             <form onSubmit={sendDm} className="flex items-center gap-2 p-2 border-t border-line2">
               <input autoFocus value={dmDraft} onChange={e => setDmDraft(e.target.value)} placeholder={`Escríbele a ${dm.name}`} className="flex-1 bg-ink rounded-full px-4 py-2 text-sm outline-none placeholder:text-mut2" />
@@ -1163,6 +1643,22 @@ function App() {
         </div>
       )}
 
+      {invIn.length > 0 && <div className="fixed z-[80] top-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-[22rem] space-y-3 pointer-events-none">{invIn.map(iv => (
+        <div key={iv.id} role="alertdialog" aria-label="Invitación a una sala" className="invin pointer-events-auto relative overflow-hidden rounded-3xl bg-surf2 border border-line2 p-4 shadow-2xl shadow-black/60">
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-acc via-acc3 to-nick" />
+          <div className="flex items-center gap-3">
+            <Av u={{ photo: iv.from.photo, h: iv.from.hue }} cls="w-12 h-12" />
+            <div className="min-w-0 flex-1"><div className="text-xs text-mut">Invitación para escuchar juntos</div><div className="text-sm truncate"><span className="font-semibold">{iv.from.name}</span> <span className="text-mut">#{iv.from.tag}</span> te invita</div></div>
+            <span className="eq flex items-end gap-0.5 h-5 text-acc" aria-hidden="true"><i /><i /><i /><i /></span>
+          </div>
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-ink/60 border border-line px-3 py-2"><Ic d={P.note} s={16} className="text-acc3 shrink-0" /><span className="truncate text-sm font-semibold">{iv.room.name}</span></div>
+          <div className="flex gap-2 mt-3">
+            <button disabled={!!joiningInv} onClick={() => respondInvite(iv, false)} className="flex-1 py-2.5 rounded-xl border border-line2 text-sm text-tx2 hover:bg-hov/5 disabled:opacity-60">Ahora no</button>
+            <button disabled={!!joiningInv} onClick={() => respondInvite(iv, true)} className="flex-[1.6] py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2 disabled:opacity-60">{joiningInv === iv.id ? "Entrando…" : "Unirte a la sala"}</button>
+          </div>
+        </div>))}</div>}
+      {!online && <div role="status" className="fixed z-[70] top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-surf2 border border-line2 text-sm shadow-xl shadow-black/50 whitespace-nowrap"><span className="w-2 h-2 rounded-full bg-negb" />Sin conexión<button onClick={() => { setTab("off"); setModal("ajustes"); }} className="ml-1 px-3 py-1 rounded-full bg-acc text-onacc font-semibold hover:bg-acc2">Mi música</button></div>}
+      {dmToast && !dm && <button onClick={() => { setDm(dmToast.f); setDmToast(null); }} className="fixed z-[75] top-4 left-1/2 -translate-x-1/2 w-[min(340px,calc(100vw-2rem))] flex items-center gap-3 rounded-2xl bg-surf2 border border-line2 p-3 text-left shadow-2xl shadow-black/60" role="status"><Av u={dmToast.f} cls="w-10 h-10" /><span className="min-w-0 flex-1"><span className="block text-sm font-semibold truncate">{dmToast.f.name}</span><span className="block text-sm text-tx2 truncate">{dmToast.text}</span></span><span className="w-2.5 h-2.5 rounded-full bg-negb shrink-0" /></button>}
       {toast && <div className="fixed z-[70] left-1/2 -translate-x-1/2 top-20 px-4 py-2 rounded-full bg-hi text-ink text-sm font-semibold shadow-xl">{toast}</div>}
     </div>
   );
