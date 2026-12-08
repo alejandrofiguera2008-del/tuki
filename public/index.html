@@ -48,7 +48,7 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.5.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 const DL = { apk: "/tuki.apk", win: "/tuki-setup.exe" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
@@ -169,6 +169,11 @@ const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb
 const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
+// Playlists: cada una guarda sus canciones completas (así no se pierden aunque cambie el catálogo)
+const SAMPLE_PL = ["Para la terraza", "Cumbias con los panas", "Carretera"];
+const cpSong = (x) => { const o = JSON.parse(JSON.stringify(x)); if (o.src && /^blob:/.test(o.src)) delete o.src; return o; };
+const plCover = (pl) => { const f = (pl.songs || []).find(x => x.th); return { th: f ? f.th : "", h: pl.h != null ? pl.h : hueOf(pl.name || "x") }; };
+const ADDPL = "M3 6h12M3 12h12M3 18h7M17 14v6M14 17h6";
 // Historial: solo nombre y portada (más lo mínimo para volver a reproducirla). Se guarda en el dispositivo.
 const HIST_MAX = 40;
 const histSave = (l) => { try { localStorage.setItem("tuki.hist", JSON.stringify(l)); } catch (e) {} };
@@ -213,7 +218,7 @@ const loadYT = () => ytP || (ytP = new Promise((res, rej) => {
 }));
 const fmt = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, "0")}`;
 
-function SearchBox({ onAdd, onPlay, big, queueIds }) {
+function SearchBox({ onAdd, onPlay, big, queueIds, pick, placeholder }) {
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(false);
   const [yres, setYres] = useState(null);
@@ -256,7 +261,7 @@ function SearchBox({ onAdd, onPlay, big, queueIds }) {
       <div className={`flex items-center gap-3 rounded-2xl bg-surf border border-line focus-within:border-acc transition-colors ${big ? "px-5 py-4" : "px-4 py-3"}`}>
         <Ic d={P.search} className="text-mut shrink-0" />
         <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}
-          placeholder="Busca una canción, artista o álbum" className="w-full bg-transparent outline-none placeholder:text-mut2 text-[15px]" />
+          placeholder={placeholder || "Busca una canción, artista o álbum"} className="w-full bg-transparent outline-none placeholder:text-mut2 text-[15px]" />
       </div>
       {(res.length > 0 || status || note) && (
         <ul className="absolute z-30 mt-2 w-full max-h-[60vh] overflow-y-auto rounded-2xl bg-surf border border-line shadow-2xl shadow-black/50 text-left">
@@ -264,11 +269,11 @@ function SearchBox({ onAdd, onPlay, big, queueIds }) {
           {note && <li className="px-4 py-2 text-xs text-mut border-b border-line">{note}</li>}
           {res.map(r => (
             <li key={r.id}>
-              <div onMouseDown={e => e.preventDefault()} onClick={() => { onPlay(r); setQ(""); setFocus(false); }} className="group flex items-center gap-3 px-3 py-2.5 hover:bg-surf2 focus-within:bg-surf2 cursor-pointer text-left transition-colors">
+              <div onMouseDown={e => e.preventDefault()} onClick={() => { (pick ? onAdd : onPlay)(r); setQ(""); setFocus(false); }} className="group flex items-center gap-3 px-3 py-2.5 hover:bg-surf2 focus-within:bg-surf2 cursor-pointer text-left transition-colors">
                 <span className="w-11 h-11 rounded-xl shrink-0 shadow-md shadow-black/30" style={art(r)} />
                 <span className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-semibold">{r.t}</span><span className="block truncate text-xs text-mut">{r.a}</span></span>
                 <span className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
-                  <button onClick={e => { e.stopPropagation(); onPlay(r); setQ(""); setFocus(false); }} className="w-9 h-9 grid place-items-center rounded-full bg-acc text-onacc hover:bg-acc2 hover:scale-105 transition" aria-label={`Reproducir ahora ${r.t}`} title="Reproducir ahora"><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>
+                  {!pick && <button onClick={e => { e.stopPropagation(); onPlay(r); setQ(""); setFocus(false); }} className="w-9 h-9 grid place-items-center rounded-full bg-acc text-onacc hover:bg-acc2 hover:scale-105 transition" aria-label={`Reproducir ahora ${r.t}`} title="Reproducir ahora"><Ic d="M7 4l13 8-13 8z" fill s={16} /></button>}
                   <button onClick={e => { e.stopPropagation(); onAdd(r); setQ(""); setFocus(false); }} className={`w-9 h-9 grid place-items-center rounded-full border transition ${queueIds.includes(r.id) ? "border-acc text-acc" : "border-line2 text-tx2 hover:bg-surf hover:text-hi"}`} aria-label={queueIds.includes(r.id) ? `${r.t} ya está en la cola` : `Añadir ${r.t} a la cola`} title={queueIds.includes(r.id) ? "Ya está en la cola" : "Añadir a la cola"}><Ic d={queueIds.includes(r.id) ? "M5 12l5 5L20 7" : "M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6"} s={17} /></button>
                 </span>
               </div>
@@ -330,11 +335,10 @@ function App() {
   const [theme, setTheme] = useState(() => ls("tuki.theme", "morado"));
   const [offIds, setOffIds] = useState([]);
   const [delOff, setDelOff] = useState(null);
-  const [playlists, setPlaylists] = useState(() => ls("tuki.pl", [
-    { id: 1, name: "Para la terraza", h: 265, ids: [1, 5, 8] },
-    { id: 2, name: "Cumbias con los panas", h: 330, ids: [3, 2, 6] },
-    { id: 3, name: "Carretera", h: 200, ids: [4, 7, 1, 8] },
-  ]));
+  const [playlists, setPlaylists] = useState(() => ls("tuki.pl", [])
+    .filter(x => x && !([1, 2, 3].includes(x.id) && SAMPLE_PL.includes(x.name)))   // quita las playlists de ejemplo
+    .map(x => x.songs ? x : { ...x, songs: (x.ids || []).map(findSong).filter(Boolean).map(cpSong) }));
+  const [plQ, setPlQ] = useState(""), [plNew, setPlNew] = useState(null), [addPl, setAddPl] = useState(null), [addPlName, setAddPlName] = useState(""), [plDel, setPlDel] = useState(false);
   useEffect(() => { try { localStorage.setItem("tuki.pl", JSON.stringify(playlists)); } catch (e) {} }, [playlists]);
   const [acct, setAcct] = useState(null);
   const [authReady, setAuthReady] = useState(!sb);
@@ -638,15 +642,38 @@ function App() {
   };
   const logout = async () => { if (sb) await sb.auth.signOut(); setAcct(null); setPv(null); goAuth("login"); say("Sesión cerrada"); };
   const playList = (pl, stay) => {
-    const songs = pl.ids.map(id => findSong(id)).filter(Boolean);
+    const songs = (pl.songs || []).map(cpSong);
     if (!songs.length) { say("Esta playlist está vacía"); return; }
     setQueue(songs); setIdx(0); setPos(0); setPlaying(true); setMode("playing"); if (!stay) setPanel(true); setMenu(false); say(`Reproduciendo “${pl.name}”`);
   };
   const saveList = () => {
     if (!queue.length) { say("La cola está vacía"); return; }
-    const n = playlists.length + 1;
-    setPlaylists(l => [...l, { id: Date.now(), name: `Mi playlist ${n}`, h: queue[0].h, ids: queue.map(s => s.id) }]);
-    say(`Guardada como “Mi playlist ${n}”`);
+    setPlNew({ name: "", withQueue: true });
+  };
+  const createPl = (name, songs) => {
+    const n = name.trim().slice(0, 30);
+    if (!n) { say("Ponle un nombre a la playlist"); return null; }
+    if (playlists.some(x => x.name.trim().toLowerCase() === n.toLowerCase())) { say("Ya tienes una playlist con ese nombre"); return null; }
+    const pl = { id: Date.now(), name: n, h: songs[0] && songs[0].h != null ? songs[0].h : hueOf(n), songs: songs.map(cpSong) };
+    setPlaylists(l => [...l, pl]); return pl;
+  };
+  const addToPl = (plId, x) => {
+    const pl = playlists.find(q => q.id === plId); if (!pl) return;
+    if (pl.songs.some(y => y.id === x.id)) { say(`Ya está en “${pl.name}”`); return; }
+    setPlaylists(l => l.map(q => q.id === plId ? { ...q, songs: [...q.songs, cpSong(x)] } : q)); say(`Agregada a “${pl.name}”`);
+  };
+  const rmFromPl = (plId, sid) => setPlaylists(l => l.map(q => q.id === plId ? { ...q, songs: q.songs.filter(y => y.id !== sid) } : q));
+  const delPl = (id) => { setPlaylists(l => l.filter(q => q.id !== id)); setPlView(null); setPlDel(false); say("Playlist eliminada"); };
+  const openAddPl = (x) => { if (!x) return; setAddPlName(""); setAddPl(x); };
+  const submitNew = (e) => {
+    e.preventDefault();
+    const pl = createPl(plNew.name, plNew.withQueue ? queue : []); if (!pl) return;
+    setPlNew(null); setPlView(pl.id); say(`Playlist “${pl.name}” creada`);
+  };
+  const submitAddNew = (e) => {
+    e.preventDefault();
+    const pl = createPl(addPlName, [addPl]); if (!pl) return;
+    say(`Guardada en “${pl.name}”`); setAddPl(null);
   };
   const saveOffline = (s) => { if (s && s.jm) { downloadJm(s); return; } if (s && s.loc) { say("Ya está guardada en este equipo"); return; } say("Las canciones de YouTube no se pueden guardar en el equipo. Agrega aquí tus archivos de audio."); setTab("off"); setModal("ajustes"); };
   const rmOffline = (id) => { idbDel(id).catch(() => {}); setLoc(l => l.filter(x => x.id !== id)); say("Archivo eliminado de este equipo"); };
@@ -936,7 +963,8 @@ function App() {
   const playingMode = mode === "playing";
   const showPanel = playingMode && panel;
   const plV = playlists.find(x => x.id === plView);
-  const plSongs = plV ? plV.ids.map(id => findSong(id)).filter(Boolean) : [];
+  const plSongs = plV ? plV.songs : [];
+  const plShown = playlists.filter(x => { const q = plQ.trim().toLowerCase(); return !q || x.name.toLowerCase().includes(q) || x.songs.some(y => (y.t || "").toLowerCase().includes(q)); });
   const mine = acct || { name: "Invitado", id: "----", h: 265 };
   const st = STATUS.find(x => x.id === me.status) || STATUS[0];
   const musicLine = me.musicMode === "off" ? "" : me.musicMode === "custom" ? me.music : (cur && playing ? `${cur.t} · ${cur.a}` : "");
@@ -1057,9 +1085,10 @@ function App() {
           ) : (
             <div className="text-mut">La cola está vacía. Busca una canción para empezar.</div>
           )}
-          {playingMode && cur && (
+          {playingMode && cur && (<>
+            <button onClick={() => openAddPl(cur)} className="absolute top-0 right-11 w-10 h-10 grid place-items-center rounded-full text-mut hover:text-hi hover:bg-hov/10 transition-colors" aria-label="Agregar esta canción a una playlist" title="Agregar a una playlist"><Ic d={ADDPL} s={18} /></button>
             <button onClick={() => saveOffline(cur)} className="absolute top-0 right-0 w-10 h-10 grid place-items-center rounded-full text-mut hover:text-hi hover:bg-hov/10 transition-colors" aria-label="Descargar canción para escuchar sin conexión" title="Descargar para escuchar sin conexión"><Ic d={P.download} s={18} /></button>
-          )}
+          </>)}
         </section>
 
         {/* Panel derecho */}
@@ -1076,6 +1105,7 @@ function App() {
                     <span className="w-11 h-11 rounded-lg shrink-0 grid place-items-center" style={art(s)}>{i === idx && playing && <Ic d={P.note} s={16} className="text-white drop-shadow" />}</span>
                     <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${i === idx ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a}{s.d ? ` · ${s.d}` : ""}</span></span>
                   </button>
+                  <button onClick={() => openAddPl(s)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-acc3 hover:bg-hov/5" aria-label={`Agregar ${s.t} a una playlist`} title="Agregar a una playlist"><Ic d={ADDPL} s={18} /></button>
                   <button onClick={() => remove(s.id)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar ${s.t} de la cola`}><Ic d={P.trash} s={18} /></button>
                 </li>
               ))}
@@ -1221,31 +1251,99 @@ function App() {
 
       {/* Ventana de playlist */}
       {plV && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setPlView(null)}>
-          <div className="w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl bg-surf border border-line" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={plV.name}>
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => { setPlView(null); setPlDel(false); }}>
+          <div className="w-full max-w-md max-h-[88vh] flex flex-col rounded-3xl bg-surf border border-line" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={plV.name}>
             <div className="flex items-center gap-3 p-5 pb-3">
-              <span className="w-14 h-14 rounded-xl shrink-0" style={art(plV)} />
-              <div className="min-w-0 flex-1"><h2 className="text-xl font-bold truncate">{plV.name}</h2><div className="text-sm text-mut">{plSongs.length} canciones</div></div>
-              <button onClick={() => setPlView(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+              <span className="w-14 h-14 rounded-xl shrink-0" style={art(plCover(plV))} />
+              <div className="min-w-0 flex-1"><h2 className="text-xl font-bold truncate">{plV.name}</h2><div className="text-sm text-mut">{plSongs.length} {plSongs.length === 1 ? "canción" : "canciones"}</div></div>
+              <button onClick={() => { setPlView(null); setPlDel(false); }} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+            </div>
+            <div className="px-5 pb-3">
+              <SearchBox pick onAdd={x => addToPl(plV.id, x)} onPlay={x => addToPl(plV.id, x)} queueIds={plSongs.map(x => x.id)} placeholder="Busca canciones para agregar" />
             </div>
             <ul className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 space-y-1">
-              {plSongs.map(s => (
-                <li key={s.id} className="p-2 rounded-xl hover:bg-surf2">
+              {plSongs.map(x => (
+                <li key={x.id} className="p-2 rounded-xl hover:bg-surf2">
                   <div className="flex items-center gap-3">
-                    <span className="w-11 h-11 rounded-lg shrink-0" style={art(s)} />
-                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${cur && cur.id === s.id ? "text-acc3 font-semibold" : ""}`}>{s.t}</span><span className="block truncate text-xs text-mut">{s.a}{s.d ? ` · ${s.d}` : ""}</span></span>
-                    {cur && cur.id === s.id && <span className="text-xs text-acc3">Sonando</span>}
+                    <span className="w-11 h-11 rounded-lg shrink-0" style={art(x)} />
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-sm ${cur && cur.id === x.id ? "text-acc3 font-semibold" : ""}`}>{x.t}</span><span className="block truncate text-xs text-mut">{x.a}{x.d ? ` · ${x.d}` : ""}</span></span>
+                    {cur && cur.id === x.id && <span className="text-xs text-acc3">Sonando</span>}
+                    <button onClick={() => rmFromPl(plV.id, x.id)} className="w-9 h-9 grid place-items-center rounded-full text-mut hover:text-neg hover:bg-hov/5" aria-label={`Quitar ${x.t} de la playlist`} title="Quitar de la playlist"><Ic d={P.trash} s={17} /></button>
                   </div>
                   <div className="flex flex-wrap gap-1.5 mt-2 pl-14">
-                    <button onClick={() => playNowSong(s)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">Reproducir ya</button>
-                    <button onClick={() => playNext(s)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">Después de la actual</button>
-                    <button onClick={() => add(s)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">{queue.some(x => x.id === s.id) ? "En la cola" : "Añadir a la cola"}</button>
+                    <button onClick={() => { playNowSong(x); setPlView(null); }} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">Reproducir ya</button>
+                    <button onClick={() => playNext(x)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">Después de la actual</button>
+                    <button onClick={() => add(x)} className="px-2.5 py-1 rounded-full border border-line text-xs hover:bg-surf">{queue.some(y => y.id === x.id) ? "En la cola" : "Añadir a la cola"}</button>
                   </div>
                 </li>
               ))}
-              {plSongs.length === 0 && <li className="text-sm text-mut text-center py-8">Esta playlist está vacía.</li>}
+              {plSongs.length === 0 && <li className="text-sm text-mut text-center py-8">Esta playlist está vacía. Usa el buscador de arriba para agregar canciones.</li>}
             </ul>
-            <div className="p-3 border-t border-line"><button onClick={() => { playList(plV, true); setPlView(null); }} className="w-full py-2.5 rounded-xl border border-line text-sm hover:bg-surf2">Reproducir toda la playlist</button></div>
+            <div className="p-3 border-t border-line">
+              {!plDel ? (
+                <div className="flex gap-2">
+                  <button onClick={() => { playList(plV, true); setPlView(null); }} className="flex-1 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Reproducir toda la playlist</button>
+                  <button onClick={() => setPlDel(true)} className="px-4 py-2.5 rounded-xl border border-line text-sm text-mut hover:text-neg hover:bg-surf2" aria-label="Eliminar playlist" title="Eliminar playlist"><Ic d={P.trash} s={17} /></button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2"><span className="flex-1 text-sm text-tx2">¿Eliminar “{plV.name}”?</span>
+                  <button onClick={() => setPlDel(false)} className="px-4 py-2 rounded-xl border border-line2 text-sm hover:bg-hov/5">No</button>
+                  <button onClick={() => delPl(plV.id)} className="px-4 py-2 rounded-xl bg-negb text-onneg text-sm font-semibold hover:bg-neg">Eliminar</button></div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Crear playlist */}
+      {plNew && (
+        <div className="fixed inset-0 z-[85] grid place-items-center bg-black/60 p-4" onClick={() => setPlNew(null)}>
+          <form onSubmit={submitNew} className="w-full max-w-xs rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Crear playlist">
+            <h3 className="font-bold text-lg mb-3">Crear playlist</h3>
+            <label htmlFor="pln" className="block text-sm text-tx3 mb-1">Nombre</label>
+            <input id="pln" autoFocus value={plNew.name} maxLength={30} onChange={e => setPlNew(v => ({ ...v, name: e.target.value }))} placeholder="Para la terraza" className="w-full bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 outline-none placeholder:text-mut2" />
+            {queue.length > 0 && (
+              <label className="mt-3 flex items-start gap-2 text-sm text-tx2 cursor-pointer">
+                <input type="checkbox" checked={!!plNew.withQueue} onChange={e => setPlNew(v => ({ ...v, withQueue: e.target.checked }))} className="mt-1 accent-[rgb(var(--acc))]" />
+                <span>Incluir las {queue.length} {queue.length === 1 ? "canción" : "canciones"} de la cola actual</span>
+              </label>
+            )}
+            <div className="flex gap-2 mt-4">
+              <button type="button" onClick={() => setPlNew(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Crear</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Agregar a una playlist */}
+      {addPl && (
+        <div className="fixed inset-0 z-[85] grid place-items-end sm:place-items-center bg-black/60 p-3" onClick={() => setAddPl(null)}>
+          <div className="w-full max-w-sm max-h-[88vh] flex flex-col rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Agregar a una playlist">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-bold text-lg">Agregar a una playlist</h3>
+              <button onClick={() => setAddPl(null)} className={`${btn} w-9 h-9`} aria-label="Cerrar"><Ic d={P.x} /></button>
+            </div>
+            <div className="flex items-center gap-3 rounded-2xl bg-ink/60 border border-line p-2 mb-3">
+              <span className="w-11 h-11 rounded-lg shrink-0" style={art(addPl)} />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{addPl.t}</span><span className="block truncate text-xs text-mut">{addPl.a}</span></span>
+            </div>
+            <form onSubmit={submitAddNew} className="flex gap-2 mb-3">
+              <input value={addPlName} maxLength={30} onChange={e => setAddPlName(e.target.value)} placeholder="Nombre de la nueva playlist" aria-label="Nombre de la nueva playlist" className="flex-1 min-w-0 bg-ink border border-line focus:border-acc rounded-xl px-4 py-2.5 text-sm outline-none placeholder:text-mut2" />
+              <button type="submit" className="px-4 py-2.5 rounded-xl bg-acc text-onacc text-sm font-semibold hover:bg-acc2">Crear</button>
+            </form>
+            <div className="text-xs font-semibold uppercase tracking-wide text-mut2 mb-1 px-1">Tus playlists</div>
+            <ul className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 space-y-1">
+              {playlists.map(q => { const has = q.songs.some(y => y.id === addPl.id); return (
+                <li key={q.id}>
+                  <button onClick={() => addToPl(q.id, addPl)} className="w-full flex items-center gap-3 p-2 rounded-xl text-left hover:bg-surf transition-colors">
+                    <span className="w-10 h-10 rounded-lg shrink-0" style={art(plCover(q))} />
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm">{q.name}</span><span className="block text-xs text-mut">{q.songs.length} {q.songs.length === 1 ? "canción" : "canciones"}</span></span>
+                    {has ? <span className="text-xs text-ok flex items-center gap-1"><Ic d="M5 12l5 5L20 7" s={15} />Está aquí</span> : <span className="text-xs text-acc3 font-semibold">Agregar</span>}
+                  </button>
+                </li>); })}
+              {playlists.length === 0 && <li className="text-sm text-mut px-1 py-4 text-center">Aún no tienes playlists. Escribe un nombre arriba y toca Crear.</li>}
+            </ul>
           </div>
         </div>
       )}
@@ -1263,17 +1361,30 @@ function App() {
             <Ic d={P.list} className="text-acc" /><span className="flex-1">Playlist</span><span className="text-xs text-mut tabular-nums">{playlists.length}</span><Ic d={P.chev} s={18} className={`text-mut transition-transform ${plOpen ? "rotate-180" : ""}`} />
           </button>
           {plOpen && (
-            <ul className="ml-5 pl-2 border-l border-line space-y-0.5 pb-1">
-              {playlists.map(pl => (
-                <li key={pl.id}>
-                  <button tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); setPlView(pl.id); }} className="w-full flex items-center gap-3 px-2 py-2 rounded-xl text-left hover:bg-surf2 transition-colors">
-                    <span className="w-10 h-10 rounded-lg shrink-0" style={art(pl)} />
-                    <span className="min-w-0 flex-1"><span className="block truncate text-sm">{pl.name}</span><span className="block text-xs text-mut">{pl.ids.length} canciones</span></span>
-                  </button>
-                </li>
-              ))}
-              {playlists.length === 0 && <li className="px-2 py-3 text-xs text-mut">Aún no tienes playlists. Guarda tu cola desde “Guardar o compartir”.</li>}
-            </ul>
+            <div className="ml-5 pl-2 border-l border-line pb-1">
+              <button tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); setPlNew({ name: "", withQueue: false }); }} className="w-full flex items-center gap-3 px-2 py-2.5 rounded-xl text-left text-acc3 font-semibold hover:bg-surf2 transition-colors">
+                <span className="w-10 h-10 rounded-lg shrink-0 grid place-items-center border border-dashed border-acc/60"><Ic d="M12 5v14M5 12h14" s={18} /></span>Crear playlist
+              </button>
+              {playlists.length > 0 && (
+                <div className="flex items-center gap-2 mx-1 my-2 px-3 py-2 rounded-xl bg-ink border border-line focus-within:border-acc">
+                  <Ic d={P.search} s={15} className="text-mut shrink-0" />
+                  <input tabIndex={menu ? 0 : -1} value={plQ} onChange={e => setPlQ(e.target.value)} placeholder="Buscar en tus playlists" aria-label="Buscar en tus playlists" className="w-full min-w-0 bg-transparent outline-none text-sm placeholder:text-mut2" />
+                  {plQ && <button tabIndex={menu ? 0 : -1} onClick={() => setPlQ("")} className="text-mut hover:text-hi" aria-label="Limpiar búsqueda"><Ic d={P.x} s={14} /></button>}
+                </div>
+              )}
+              <ul className="space-y-0.5">
+                {plShown.map(pl => (
+                  <li key={pl.id}>
+                    <button tabIndex={menu ? 0 : -1} onClick={() => { setMenu(false); setPlView(pl.id); }} className="w-full flex items-center gap-3 px-2 py-2 rounded-xl text-left hover:bg-surf2 transition-colors">
+                      <span className="w-10 h-10 rounded-lg shrink-0" style={art(plCover(pl))} />
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{pl.name}</span><span className="block text-xs text-mut">{pl.songs.length} {pl.songs.length === 1 ? "canción" : "canciones"}</span></span>
+                    </button>
+                  </li>
+                ))}
+                {playlists.length === 0 && <li className="px-2 py-3 text-xs text-mut">Aún no tienes playlists. Toca “Crear playlist” para hacer la primera.</li>}
+                {playlists.length > 0 && plShown.length === 0 && <li className="px-2 py-3 text-xs text-mut">No hay playlists con “{plQ.trim()}”.</li>}
+              </ul>
+            </div>
           )}
           {[["Amigos", P.users, () => { setFTab(reqIn.length ? "solicitudes" : "amigos"); setModal("amigos"); }, reqIn.length], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
           {!appReady && navBtn(["Descargar app", P.download, () => setDlOpen(true)])}
