@@ -48,7 +48,7 @@
 const { useState, useEffect, useLayoutEffect, useRef } = React;
 // Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
 const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.4.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 const DL = { apk: "/tuki.apk", win: "/tuki-setup.exe" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
@@ -169,6 +169,39 @@ const idbPut = (k, b) => idb("readwrite", x => x.put(b, k)), idbGet = (k) => idb
 const REG = ls("tuki.reg", {});
 const findSong = (id) => CATALOG.find(c => c.id === id) || REG[id];
 const regSong = (x) => { if (!x || !x.yt || REG[x.id]) return; REG[x.id] = x; try { const k = Object.keys(REG); if (k.length > 300) delete REG[k[0]]; localStorage.setItem("tuki.reg", JSON.stringify(REG)); } catch (e) {} };
+// Historial: solo nombre y portada (más lo mínimo para volver a reproducirla). Se guarda en el dispositivo.
+const HIST_MAX = 40;
+const histSave = (l) => { try { localStorage.setItem("tuki.hist", JSON.stringify(l)); } catch (e) {} };
+const histSlim = (x) => ({ id: x.id, t: x.t, th: (x.th && !/^data:/.test(x.th)) ? x.th : "", h: x.h != null ? x.h : hueOf(x.id), yt: x.yt ? 1 : 0 });
+const RecentList = ({ list, onPlay, onClear }) => {
+  const [all, setAll] = useState(false);
+  if (!list.length) return null;
+  const shown = all ? list : list.slice(0, 8);
+  return (
+    <div className="w-full text-left">
+      <div className="flex items-baseline justify-between mb-2 px-1">
+        <span className="text-sm font-semibold">Escuchadas recientemente</span>
+        <span className="flex gap-3 text-xs text-mut">
+          {list.length > 8 && <button onClick={() => setAll(v => !v)} className="hover:text-hi">{all ? "Ver menos" : `Ver todas (${list.length})`}</button>}
+          <button onClick={onClear} className="hover:text-neg">Borrar</button>
+        </span>
+      </div>
+      <ul className={all ? "grid grid-cols-3 sm:grid-cols-4 gap-3 max-h-64 overflow-y-auto pr-1" : "flex gap-3 overflow-x-auto pb-2"}>
+        {shown.map((x, i) => (
+          <li key={x.id} className={all ? "min-w-0" : "w-28 shrink-0"}>
+            <button onClick={() => onPlay(x)} className="group block w-full text-left" title={x.t} aria-label={`Reproducir ${x.t}`}>
+              <span className="relative block aspect-square w-full rounded-xl overflow-hidden" style={art(x)}>
+                {i === 0 && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-black/65 text-[10px] font-semibold text-white">Última</span>}
+                <span className="absolute inset-0 grid place-items-center bg-black/0 group-hover:bg-black/40 group-focus-visible:bg-black/40 transition-colors text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"><Ic d={P.play} s={26} fill /></span>
+              </span>
+              <span className="block mt-1 truncate text-xs text-tx2">{x.t}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
 let ytP = null;
 const loadYT = () => ytP || (ytP = new Promise((res, rej) => {
   if (window.YT && window.YT.Player) { res(window.YT); return; }
@@ -256,6 +289,7 @@ function App() {
   useEffect(() => { try { localStorage.setItem("tuki.me", JSON.stringify(me)); } catch (e) {} }, [me]);
   useEffect(() => { const h = e => { if (e.key === "Escape") setMeOpen(false); }; window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
   const [queue, setQueue] = useState([]);
+  const [hist, setHist] = useState(() => ls("tuki.hist", []));
   const [idx, setIdx] = useState(0);
   const [plView, setPlView] = useState(null);
   const [playing, setPlaying] = useState(true);
@@ -368,6 +402,11 @@ function App() {
   useEffect(() => { try { localStorage.setItem("tuki.fs", JSON.stringify(fs)); localStorage.setItem("tuki.isz", JSON.stringify(isz)); localStorage.setItem("tuki.theme", JSON.stringify(theme)); localStorage.setItem("tuki.off", JSON.stringify(offIds)); } catch (e) {} }, [fs, isz, theme, offIds]);
 
   const cur = queue[idx];
+  // Cada canción que empieza a sonar se guarda al instante (así no se pierde aunque cierres la app de golpe)
+  useEffect(() => {
+    if (!cur || !playing) return;
+    setHist(l => { if (l[0] && l[0].id === cur.id) return l; const n = [histSlim(cur), ...l.filter(x => x.id !== cur.id)].slice(0, HIST_MAX); histSave(n); return n; });
+  }, [cur && cur.id, playing]);
   const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
 
   const isYt = !!(cur && cur.yt), isLoc = !!(cur && (cur.loc || cur.src));
@@ -718,6 +757,13 @@ function App() {
     const at = queue.length ? idx + 1 : 0;
     setQueue(q => { const n = [...q]; n.splice(at, 0, s); return n; }); setIdx(at); setPos(0); setPlaying(true); setMode("playing"); say(`Suena: ${s.t}`);
   };
+  const playHist = (e) => {
+    const s = findSong(e.id) || loc.find(x => x.id === e.id);
+    if (s) { if (s.loc || s.src) playLocal(s); else playNowSong(s); return; }
+    if (e.yt) { playNowSong({ id: e.id, t: e.t, a: "", th: e.th, h: e.h, d: "", yt: true }); return; }
+    say("Esa canción ya no está disponible. Búscala de nuevo.");
+  };
+  const clearHist = () => { setHist([]); histSave([]); say("Historial borrado"); };
   const playNext = (s) => {
     regSong(s);
     if (!queue.length) { playNowSong(s); return; }
@@ -986,9 +1032,9 @@ function App() {
 
       {/* Zona principal */}
       <main className="flex-1 min-h-0 flex gap-4 px-4 pb-2">
-        <section className={`relative flex-1 min-w-0 min-h-0 flex flex-col items-center justify-center text-center`}>
+        <section className={`relative flex-1 min-w-0 min-h-0 flex flex-col items-center text-center ${playingMode ? "justify-center" : "overflow-y-auto"}`}>
           {!playingMode ? (
-            <div className="w-full max-w-xl flex flex-col items-center gap-8">
+            <div className="w-full max-w-xl my-auto py-4 flex flex-col items-center gap-8">
               <div>
                 <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight leading-[1.05]">Disfruta con<br />tus panas tuki</h1>
               </div>
@@ -996,6 +1042,7 @@ function App() {
               <button onClick={() => { setTab("off"); setModal("ajustes"); }} className="flex items-center gap-3 px-5 py-3 rounded-2xl border border-dashed border-line2 text-tx3 hover:border-acc hover:text-hi transition-colors">
                 <Ic d={P.download} /><span className="text-sm">Música sin conexión</span>
               </button>
+              <RecentList list={hist} onPlay={playHist} onClear={clearHist} />
             </div>
           ) : cur ? (
             <div className="flex flex-col items-center gap-5 w-full">
