@@ -862,7 +862,7 @@ function App() {
   const [rbCode, setRbCode] = useState(() => { try { return localStorage.getItem("tuki.rb") || ""; } catch (e) { return ""; } });
   const [rbMsg, setRbMsg] = useState(""), [rbIn, setRbIn] = useState("");
   const rbR = useRef({}), rbRes = useRef([]);
-  rbR.current = { cur, playing, pos, playNowSong, next, prev, setPlaying };
+  rbR.current = { cur, playing, pos, playNowSong, next, prev, setPlaying, setVol };
   const rbLink = async () => {
     const c = rbIn.trim().toUpperCase();
     if (!c) { setRbMsg("Escribe el código que ves en el juego."); return; }
@@ -894,6 +894,7 @@ function App() {
           else if (c.action === "toggle") R.setPlaying(v => !v);
           else if (c.action === "next") R.next();
           else if (c.action === "prev") R.prev();
+          else if (c.action === "volume") { const v = Math.max(0, Math.min(100, Math.round(Number(p.v)))); if (!isNaN(v)) R.setVol(v); }
         }
         const R = rbR.current;
         await sb.rpc("roblox_status", { p_code: rbCode, p_status: { t: R.cur ? R.cur.t : "", a: R.cur ? R.cur.a : "", playing: !!R.playing, pos: Math.floor(R.pos || 0), results: rbRes.current.map(x => ({ id: x.id, t: x.t, a: x.a, th: x.th })) } });
