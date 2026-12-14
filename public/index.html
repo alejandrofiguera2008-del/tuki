@@ -453,7 +453,7 @@ function App() {
   const [ytDur, setYtDur] = useState(0);
   const ytRef = useRef(null), ytReady = useRef(false), ytCur = useRef(null), endRef = useRef(() => {}), stRef = useRef({}), pendSeek = useRef(null), seekRef = useRef(null);
   const curDur = cur ? ((isYt && ytDur) ? ytDur : secs(cur.d)) : 0;
-  stRef.current = { playing, vol, pos, curId: isYt ? cur.id : null };
+  stRef.current = { playing, vol, pos, curId: isYt ? cur.id : null, locId: cur ? cur.id : null };
   const onEnd = () => {
     if (idx < queue.length - 1) { setIdx(idx + 1); setPos(0); }
     else if (loop) { setIdx(0); setPos(0); if (isYt && queue.length === 1) { try { ytRef.current.seekTo(0, true); ytRef.current.playVideo(); } catch (e) {} } }
@@ -857,52 +857,6 @@ function App() {
 
   // ===== SOCIAL (Supabase): amigos, chat privado, salas e invitaciones =====
   const uid = acct && acct.uid;
-
-  // ===== PUENTE ROBLOX: recibe órdenes del panel del juego y publica el estado =====
-  const [rbCode, setRbCode] = useState(() => { try { return localStorage.getItem("tuki.rb") || ""; } catch (e) { return ""; } });
-  const [rbMsg, setRbMsg] = useState(""), [rbIn, setRbIn] = useState("");
-  const rbR = useRef({}), rbRes = useRef([]);
-  rbR.current = { cur, playing, pos, playNowSong, next, prev, setPlaying, setVol };
-  const rbLink = async () => {
-    const c = rbIn.trim().toUpperCase();
-    if (!c) { setRbMsg("Escribe el código que ves en el juego."); return; }
-    if (!sb) { setRbMsg(NO_SB); return; }
-    const { data, error } = await sb.rpc("roblox_link", { p_code: c });
-    if (error || !data) { setRbMsg("Ese código no existe o ya caducó."); return; }
-    try { localStorage.setItem("tuki.rb", c); } catch (e) {}
-    setRbCode(c); setRbIn(""); setRbMsg("");
-  };
-  const rbUnlink = () => { try { localStorage.removeItem("tuki.rb"); } catch (e) {} setRbCode(""); };
-  useEffect(() => {
-    if (!sb || !rbCode) return;
-    let last = 0, off = false;
-    const search = async (q) => {
-      try {
-        const r = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoCategoryId=10&maxResults=6&q=${encodeURIComponent(q)}&key=${YOUTUBE_API_KEY}`);
-        const items = ((await r.json()).items || []).filter(i => i.id && i.id.videoId);
-        rbRes.current = items.map(i => ({ id: i.id.videoId, t: decodeHtml(i.snippet.title), a: decodeHtml(i.snippet.channelTitle), th: (i.snippet.thumbnails.medium || i.snippet.thumbnails.default || {}).url, h: hueOf(i.id.videoId), yt: true }));
-      } catch (e) { rbRes.current = []; }
-    };
-    const tick = async () => {
-      try {
-        const { data } = await sb.rpc("roblox_poll", { p_code: rbCode, p_since: last });
-        for (const c of (data || [])) {
-          last = Math.max(last, c.id);
-          const R = rbR.current, p = c.payload || {};
-          if (c.action === "search") await search(String(p.q || "").slice(0, 100));
-          else if (c.action === "play" && p.id) R.playNowSong({ id: p.id, t: p.t || "", a: p.a || "", th: p.th, h: hueOf(p.id), d: "", yt: true });
-          else if (c.action === "toggle") R.setPlaying(v => !v);
-          else if (c.action === "next") R.next();
-          else if (c.action === "prev") R.prev();
-          else if (c.action === "volume") { const v = Math.max(0, Math.min(100, Math.round(Number(p.v)))); if (!isNaN(v)) R.setVol(v); }
-        }
-        const R = rbR.current;
-        await sb.rpc("roblox_status", { p_code: rbCode, p_status: { t: R.cur ? R.cur.t : "", a: R.cur ? R.cur.a : "", playing: !!R.playing, pos: Math.floor(R.pos || 0), results: rbRes.current.map(x => ({ id: x.id, t: x.t, a: x.a, th: x.th })) } });
-      } catch (e) {}
-    };
-    tick(); const iv = setInterval(() => { if (!off) tick(); }, 2000);
-    return () => { off = true; clearInterval(iv); };
-  }, [rbCode]);
   const roomRow = useRef(null);
   const nfRef = useRef(nf), dmRef = useRef(null), friendsRef = useRef([]), membersRef = useRef([]), chatRef = useRef(false), bcRef = useRef(null), hbRef = useRef(() => {}), presRef = useRef(null), seenInv = useRef(null), seenReq = useRef(null), acceptingRef = useRef(false), friendsLoaded = useRef(false), locAud = useRef(null), locUrl = useRef(null);
   nfRef.current = nf; dmRef.current = dm; friendsRef.current = friends; membersRef.current = room ? room.members : []; chatRef.current = chat && chatTab === "sala";
@@ -1064,6 +1018,14 @@ function App() {
     if (location.search.includes("offline=1")) { setTab("off"); setModal("ajustes"); }
     return () => { removeEventListener("online", on); removeEventListener("offline", off); removeEventListener("beforeinstallprompt", bip); removeEventListener("appinstalled", ins); };
   }, []);
+  // Web Audio (reverb / amplificador) se corta en segundo plano en muchos celulares (sobre todo iPhone):
+  // solo se usa cuando hay reverb o amplificador activos. Sin efectos (o solo slowed / speed up) suena un <audio> normal.
+  const wantFx = (FX[fx] || FX.none).wet > 0 || boost > 1;
+  // Al terminar una canción local avanza aunque el celular esté en segundo plano y los timers estén frenados
+  const wireEnded = (el) => {
+    if (!el || el.__tk) return; el.__tk = 1; el.preload = "auto";
+    el.addEventListener("ended", () => { if (el === locAud.current && locUrl.current && locUrl.current.id === stRef.current.locId) endRef.current(); });
+  };
   const resumeCtx = () => { const e = fxEng.current; if (e && !e.fail && e.ctx.state === "suspended") e.ctx.resume().catch(() => {}); };
   // Archivos guardados en el equipo pasan por el motor de efectos (Web Audio); los streams remotos usan un reproductor simple
   const getFxEl = (blob) => {
@@ -1071,7 +1033,7 @@ function App() {
     if (!fxEng.current) {
       try {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error("sin audio");
-        const ctx = new AC(), el = new Audio(), src = ctx.createMediaElementSource(el);
+        const ctx = new AC(), el = new Audio(), src = ctx.createMediaElementSource(el); wireEnded(el);
         const dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver(), amp = ctx.createGain(), comp = ctx.createDynamicsCompressor();
         conv.buffer = makeImpulse(ctx);
         comp.threshold.value = -10; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.25;
@@ -1093,27 +1055,32 @@ function App() {
   };
   useEffect(() => { applyRate.current(); }, [fx, boost, vol, cur && cur.id, isYt, isLoc, fxFull]);
   useEffect(() => { // reproduce el archivo local desde IndexedDB
-    if (!locAud.current) { elPlain.current = locAud.current = new Audio(); }
+    if (!locAud.current) { elPlain.current = locAud.current = new Audio(); wireEnded(elPlain.current); }
     const isFxEl = (el) => !!(fxEng.current && !fxEng.current.fail && el === fxEng.current.el);
     const setLevel = (el) => { el.volume = isFxEl(el) ? 1 : Math.max(0, Math.min(1, vol / 100)); };
     const a = locAud.current;
     if (!isLoc) { a.pause(); setFxFull(false); return; }
     setLevel(a);
-    if (locUrl.current && locUrl.current.id === cur.id) { setFxFull(isFxEl(a)); if (playing) { resumeCtx(); a.play().catch(() => {}); } else a.pause(); return; }
+    if (locUrl.current && locUrl.current.id === cur.id && (!locUrl.current.blob || locUrl.current.fxw === wantFx)) { setFxFull(!!locUrl.current.blob && !(fxEng.current && fxEng.current.fail)); if (playing) { resumeCtx(); a.play().catch(() => {}); } else a.pause(); return; }
     let dead = false;
     idbGet(cur.id).catch(() => null).then(b => { // primero el archivo guardado en el equipo; si no existe, el stream (Jamendo)
       if (dead) return; if (!b && !cur.src) { say("No encontré el archivo en este equipo"); return; }
-      const el = getFxEl(!!b);
+      const el = getFxEl(!!b && wantFx);
       if (locAud.current !== el) { try { locAud.current.pause(); } catch (e) {} locAud.current = el; }
-      setFxFull(isFxEl(el)); setLevel(el);
+      setFxFull(!!b && !(fxEng.current && fxEng.current.fail)); setLevel(el);
       if (locUrl.current) URL.revokeObjectURL(locUrl.current.u);
-      const u = b ? URL.createObjectURL(b) : cur.src; locUrl.current = { id: cur.id, u }; el.src = u; el.currentTime = stRef.current.pos || 0;
+      const u = b ? URL.createObjectURL(b) : cur.src; locUrl.current = { id: cur.id, u, blob: !!b, fxw: wantFx }; el.src = u; el.currentTime = stRef.current.pos || 0;
       applyRate.current();
       if (stRef.current.playing) { resumeCtx(); el.play().catch(() => {}); }
     });
     return () => { dead = true; };
-  }, [cur && cur.id, isLoc, playing, vol]);
+  }, [cur && cur.id, isLoc, playing, vol, wantFx]);
   useEffect(() => { const a = locAud.current; if (isLoc && a && locUrl.current && locUrl.current.id === cur.id && Math.abs(a.currentTime - pos) > 1.8) a.currentTime = pos; }, [pos]);
+  useEffect(() => { // YouTube se pausa al salir de la app en el celular: se avisa una sola vez
+    if (!isYt || !playing || window.__tukiYtWarn || !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
+    window.__tukiYtWarn = 1; setToast("En el celular, YouTube se pausa al salir de la app. Para música de fondo usa Mi música o Jamendo.");
+    clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 6000);
+  }, [isYt, playing]);
   // Controles en la pantalla de bloqueo, la notificación de Android y las teclas multimedia del PC
   useEffect(() => {
     if (!cur || !("mediaSession" in navigator)) return;
@@ -1125,7 +1092,7 @@ function App() {
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     const set = (act, fn) => { try { navigator.mediaSession.setActionHandler(act, fn); } catch (e) {} };
-    set("play", () => setPlaying(true));
+    set("play", () => { setPlaying(true); try { resumeCtx(); const la = locAud.current; if (la && la.paused && locUrl.current && locUrl.current.id === stRef.current.locId) la.play().catch(() => {}); const yp = ytRef.current; if (stRef.current.curId && yp && ytReady.current && yp.playVideo) yp.playVideo(); } catch (e) {} });
     set("pause", () => setPlaying(false));
     set("nexttrack", idx < queue.length - 1 ? () => { setIdx(idx + 1); setPos(0); } : null);
     set("previoustrack", idx > 0 ? () => { setIdx(idx - 1); setPos(0); } : () => seekRef.current && seekRef.current(0));
@@ -1546,7 +1513,7 @@ function App() {
               </ul>
             </div>
           )}
-          {[["Amigos", P.users, () => { setFTab(reqIn.length ? "solicitudes" : "amigos"); setModal("amigos"); }, reqIn.length], ["Crear sala", P.room, () => setModal("sala")], ["Roblox", P.note, () => setModal("roblox"), 0], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
+          {[["Amigos", P.users, () => { setFTab(reqIn.length ? "solicitudes" : "amigos"); setModal("amigos"); }, reqIn.length], ["Crear sala", P.room, () => setModal("sala")], ["Ajustes", P.sliders, () => setModal("ajustes")], ["Perfil", P.user, () => setModal("perfil")]].map(navBtn)}
           {!appReady && navBtn(["Descargar app", P.download, () => setDlOpen(true)])}
         </div>
         <div className="absolute bottom-0 left-0 right-0 px-5 text-xs text-mut2" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>tuki v{APP_VERSION}</div>
@@ -1720,28 +1687,6 @@ function App() {
       )}
 
       {/* Ajustes */}
-      {modal === "roblox" && (
-        <div className="fixed inset-0 z-[66] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
-          <div className="w-full max-w-sm rounded-3xl bg-surf2 border border-line2 p-5 shadow-2xl shadow-black/60" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Vincular con Roblox">
-            <h3 className="font-bold text-lg">Vincular con Roblox</h3>
-            {rbCode ? (<>
-              <p className="mt-2 text-sm text-tx3">Vinculado con el código <span className="text-hi font-semibold tracking-widest">{rbCode}</span>. Lo que pidas desde el panel del juego sonará aquí. Deja esta pestaña abierta.</p>
-              <div className="flex gap-2 mt-5">
-                <button onClick={() => setModal(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cerrar</button>
-                <button onClick={rbUnlink} className="flex-1 py-2.5 rounded-xl bg-negb text-onneg font-semibold hover:bg-neg">Desvincular</button>
-              </div>
-            </>) : (<>
-              <p className="mt-2 text-sm text-tx3">Escribe el código que aparece en el panel de música del juego.</p>
-              <input value={rbIn} onChange={e => { setRbIn(e.target.value); setRbMsg(""); }} onKeyDown={e => { if (e.key === "Enter") rbLink(); }} autoFocus placeholder="Código, ej. 3FA9C2" aria-label="Código del juego" className="mt-4 w-full rounded-xl bg-surf border border-line px-4 py-3 outline-none focus:border-acc uppercase tracking-widest" />
-              <div className="text-sm text-negb min-h-[1.25rem] mt-1" role="alert">{rbMsg}</div>
-              <div className="flex gap-2 mt-3">
-                <button onClick={() => setModal(null)} className="flex-1 py-2.5 rounded-xl border border-line2 hover:bg-hov/5">Cancelar</button>
-                <button onClick={rbLink} className="flex-1 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2">Vincular</button>
-              </div>
-            </>)}
-          </div>
-        </div>
-      )}
       {modal === "ajustes" && (
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" onClick={() => setModal(null)}>
           <div className="w-full max-w-2xl h-[min(82vh,620px)] flex flex-col sm:flex-row rounded-3xl bg-surf border border-line overflow-hidden" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Ajustes">
