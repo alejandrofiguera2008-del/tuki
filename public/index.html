@@ -53,6 +53,10 @@ const APP_VERSION = "0.7.0";
 // Si el instalador pesa mucho, súbelo a GitHub Releases y pega aquí su enlace completo (https://github.com/.../releases/download/.../Tuki-Setup.exe)
 const DL = { apk: "/tuki.apk", win: "" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
+// Opiniones, quejas e ideas llegan a tu correo con Web3Forms (gratis). Pasos: web3forms.com -> escribe tu Gmail -> te llega una "Access Key" por correo -> pégala aquí.
+// Esta clave es pública por diseño (solo permite ENVIARTE mensajes, no leerlos), no es un secreto.
+const FEEDBACK_KEY = "01e42022-d87a-451a-ae8c-ef63488fc31a";
+const FB_TYPES = [["idea", "Idea"], ["opinion", "Opinión"], ["queja", "Queja"], ["tecnico", "Problema técnico"]];
 let ICON_SCALE = 1;
 const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
 const THEMES = [
@@ -386,6 +390,7 @@ function App() {
   const [aErr, setAErr] = useState("");
   const [aSent, setASent] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const [fb, setFb] = useState({ type: "idea", msg: "", email: "", hp: "" }), [fbBusy, setFbBusy] = useState(false);
   const [pref, setPref] = useState(() => ({ auto: false, close: "tray", ...ls("tuki.pref", {}) }));
   const [pv, setPv] = useState(null);
   const [pf, setPf] = useState({ url: "", name: "", code: "", cp: "", np: "", np2: "" });
@@ -448,6 +453,34 @@ function App() {
     setHist(l => { if (l[0] && l[0].id === cur.id) return l; const n = [histSlim(cur), ...l.filter(x => x.id !== cur.id)].slice(0, HIST_MAX); histSave(n); return n; });
   }, [cur && cur.id, playing]);
   const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
+  const sendFeedback = async () => {
+    const msg = fb.msg.trim(), reply = (fb.email || (acct && acct.email) || "").trim();
+    if (fb.hp) return; // trampa anti-bots: si está lleno, se ignora
+    if (msg.length < 10) { say("Cuéntanos un poco más (mínimo 10 letras)"); return; }
+    if (msg.length > 2000) { say("Mensaje muy largo (máximo 2000 letras)"); return; }
+    if (reply && !EMAIL_RE.test(reply)) { say("Ese correo no parece válido"); return; }
+    const last = ls("tuki.fbLast", 0);
+    if (Date.now() - last < 60000) { say("Espera un minuto antes de enviar otro mensaje"); return; }
+    if (FEEDBACK_KEY.startsWith("PON_")) { window.location.href = `mailto:${SUPPORT_MAIL}?subject=${encodeURIComponent("[" + fb.type + "] tuki")}&body=${encodeURIComponent(msg)}`; return; }
+    setFbBusy(true);
+    try {
+      const typeName = (FB_TYPES.find(t => t[0] === fb.type) || [])[1] || fb.type;
+      const r = await fetch("https://api.web3forms.com/submit", {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          access_key: FEEDBACK_KEY, subject: `[tuki] ${typeName}`, from_name: "tuki · Ayuda y soporte",
+          tipo: typeName, mensaje: msg, usuario: acct ? `${acct.name}#${acct.id}` : "Sin sesión", version: APP_VERSION,
+          ...(reply ? { email: reply, responder_a: reply } : {}), botcheck: ""
+        })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error("fail");
+      try { localStorage.setItem("tuki.fbLast", JSON.stringify(Date.now())); } catch (e) {}
+      setFb({ type: "idea", msg: "", email: "", hp: "" });
+      say("¡Gracias! Recibimos tu mensaje");
+    } catch (e) { say("No se pudo enviar. Inténtalo de nuevo o escribe al correo de soporte"); }
+    setFbBusy(false);
+  };
 
   const isYt = !!(cur && cur.yt), isLoc = !!(cur && (cur.loc || cur.src));
   const [ytDur, setYtDur] = useState(0);
@@ -1834,11 +1867,17 @@ function App() {
                   </div>
                   <div>
                     <div className="font-semibold mb-1">Soporte</div>
-                    <p className="text-mut mb-3">¿Tienes una crítica o un cambio que te gustaría ver? Escríbenos.</p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-4 py-2.5 rounded-xl bg-ink border border-line">{SUPPORT_MAIL}</span>
-                      <a href={`mailto:${SUPPORT_MAIL}?subject=Sugerencias%20para%20tuki`} className="px-4 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors">Escribir</a>
-                      <button onClick={() => { try { navigator.clipboard.writeText(SUPPORT_MAIL); } catch (e) {} say("Correo copiado"); }} className="px-4 py-2.5 rounded-xl border border-line hover:bg-surf2 transition-colors">Copiar</button>
+                    <p className="text-mut mb-3">¿Tienes una opinión, queja, idea o un problema? Cuéntanos y lo leemos.</p>
+                    <div className="flex flex-wrap gap-2 mb-3">{FB_TYPES.map(([k, l]) => <button key={k} type="button" onClick={() => setFb(f => ({ ...f, type: k }))} aria-pressed={fb.type === k} className={chip(fb.type === k)}>{l}</button>)}</div>
+                    <label className={lab} htmlFor="fb-msg">Tu mensaje</label>
+                    <textarea id="fb-msg" rows={5} maxLength={2000} value={fb.msg} onChange={e => setFb(f => ({ ...f, msg: e.target.value }))} placeholder="Escribe aquí…" className={inp + " resize-y"} />
+                    <div className="text-xs text-mut2 text-right mt-1">{fb.msg.length}/2000</div>
+                    <label className={lab + " mt-2"} htmlFor="fb-mail">Tu correo (opcional, para responderte)</label>
+                    <input id="fb-mail" type="email" value={fb.email} onChange={e => setFb(f => ({ ...f, email: e.target.value }))} placeholder={acct && acct.email ? acct.email : "tucorreo@gmail.com"} className={inp} />
+                    <input type="text" tabIndex={-1} autoComplete="off" aria-hidden="true" value={fb.hp} onChange={e => setFb(f => ({ ...f, hp: e.target.value }))} style={{ position: "absolute", left: "-9999px", opacity: 0, height: 0, width: 0 }} />
+                    <div className="flex flex-wrap items-center gap-2 mt-3">
+                      <button type="button" disabled={fbBusy} onClick={sendFeedback} className="px-4 py-2.5 rounded-xl bg-acc text-onacc font-semibold hover:bg-acc2 transition-colors disabled:opacity-60">{fbBusy ? "Enviando…" : "Enviar"}</button>
+                      <a href={`mailto:${SUPPORT_MAIL}?subject=Sugerencias%20para%20tuki`} className="px-4 py-2.5 rounded-xl border border-line hover:bg-surf2 transition-colors">O escribir por correo</a>
                     </div>
                   </div>
                   <p className="text-xs text-mut2">Versión {APP_VERSION}</p>
