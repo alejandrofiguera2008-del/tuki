@@ -46,16 +46,15 @@
 <div id="root"></div>
 <script type="text/babel">
 const { useState, useEffect, useLayoutEffect, useRef } = React;
-// Pega aquí tu clave de YouTube Data API v3 (Google Cloud). Si queda vacía o falla, se usa el catálogo de ejemplo.
-const YOUTUBE_API_KEY = "AIzaSyCQyuSm5dgyjT-cHCMmSBgsbvSASeHAEaA";
+// La clave de YouTube y el envío de correos viven en el servidor (server.js, variables de Railway). Aquí no hay ningún secreto.
+// Si abres la app desde el instalador/APK (otro origen), las llamadas van a tu página de Railway.
+const API_BASE = location.hostname === "tuki-production-b9a5028b.up.railway.app" ? "" : "https://tuki-production-b9a5028b.up.railway.app";
+const YT_ON = true;
 const APP_VERSION = "0.7.0";
 // Instaladores opcionales: súbelos junto a index.html. Si no existen, la app ofrece la instalación desde el navegador.
 // Si el instalador pesa mucho, súbelo a GitHub Releases y pega aquí su enlace completo (https://github.com/.../releases/download/.../Tuki-Setup.exe)
 const DL = { apk: "/tuki.apk", win: "" };
 const SUPPORT_MAIL = "tuki.soporte@gmail.com";
-// Opiniones, quejas e ideas llegan a tu correo con Web3Forms (gratis). Pasos: web3forms.com -> escribe tu Gmail -> te llega una "Access Key" por correo -> pégala aquí.
-// Esta clave es pública por diseño (solo permite ENVIARTE mensajes, no leerlos), no es un secreto.
-const FEEDBACK_KEY = "c94470ab-c7c7-4694-b727-36fd837cb0db";
 const FB_TYPES = [["idea", "Idea"], ["opinion", "Opinión"], ["queja", "Queja"], ["tecnico", "Problema técnico"]];
 let ICON_SCALE = 1;
 const KEYS = "ink surf panel surf2 line line2 acc acc2 acc3 onacc tx tx2 tx3 mut mut2 hi hov neg nick ok negb onneg glow".split(" ");
@@ -264,19 +263,19 @@ function SearchBox({ onAdd, onPlay, big, queueIds, pick, placeholder }) {
   const cache = useRef({});
   useEffect(() => {
     const term = q.trim();
-    if (!term || !YOUTUBE_API_KEY) { setYres(null); setBusy(false); setNote(""); return; }
+    if (!term || !YT_ON) { setYres(null); setBusy(false); setNote(""); return; }
     if (cache.current[term]) { setYres(cache.current[term]); setBusy(false); setNote(""); return; }
     setYres(null); setNote(""); setBusy(true);
     const ctl = new AbortController();
     const t = setTimeout(async () => {
       try {
-        const sr = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoCategoryId=10&maxResults=8&q=${encodeURIComponent(term)}&key=${YOUTUBE_API_KEY}`, { signal: ctl.signal });
+        const sr = await fetch(`${API_BASE}/api/yt/search?q=${encodeURIComponent(term)}`, { signal: ctl.signal });
         if (!sr.ok) throw new Error("search " + sr.status);
         const items = ((await sr.json()).items || []).filter(i => i.id && i.id.videoId);
         const dur = {};
         if (items.length) {
           try {
-            const vr = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id=${items.map(i => i.id.videoId).join(",")}&key=${YOUTUBE_API_KEY}`, { signal: ctl.signal });
+            const vr = await fetch(`${API_BASE}/api/yt/videos?id=${items.map(i => i.id.videoId).join(",")}`, { signal: ctl.signal });
             if (vr.ok) ((await vr.json()).items || []).forEach(v => { dur[v.id] = isoDur(v.contentDetails.duration); });
           } catch (e) { if (e.name === "AbortError") throw e; }
         }
@@ -289,7 +288,7 @@ function SearchBox({ onAdd, onPlay, big, queueIds, pick, placeholder }) {
     return () => { clearTimeout(t); ctl.abort(); };
   }, [q]);
   const term = q.trim();
-  const useYt = !!(YOUTUBE_API_KEY && term);
+  const useYt = !!(YT_ON && term);
   const local = term ? CATALOG.filter(c => (c.t + c.a).toLowerCase().includes(term.toLowerCase())) : (focus ? CATALOG.slice(0, 4) : []);
   const res = useYt ? (yres || (note ? local : [])) : local;
   const status = useYt && !yres && busy ? "Buscando en YouTube…" : (useYt && yres && yres.length === 0 ? "No hay resultados en YouTube" : "");
@@ -461,28 +460,21 @@ function App() {
     if (reply && !EMAIL_RE.test(reply)) { say("Ese correo no parece válido"); return; }
     const last = ls("tuki.fbLast", 0);
     if (Date.now() - last < 60000) { say("Espera un minuto antes de enviar otro mensaje"); return; }
-    if (FEEDBACK_KEY.startsWith("PON_")) { window.location.href = `mailto:${SUPPORT_MAIL}?subject=${encodeURIComponent("[" + fb.type + "] tuki")}&body=${encodeURIComponent(msg)}`; return; }
     setFbBusy(true);
     try {
-      const typeName = (FB_TYPES.find(t => t[0] === fb.type) || [])[1] || fb.type;
-      const r = await fetch("https://api.web3forms.com/submit", {
-        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          access_key: FEEDBACK_KEY, subject: `[tuki] ${typeName}`, from_name: "tuki · Ayuda y soporte",
-          tipo: typeName, mensaje: msg, usuario: acct ? `${acct.name}#${acct.id}` : "Sin sesión", version: APP_VERSION,
-          ...(reply ? { email: reply, responder_a: reply } : {}), botcheck: ""
-        })
+      const r = await fetch(`${API_BASE}/api/feedback`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: fb.type, message: msg, email: reply, user: acct ? `${acct.name}#${acct.id}` : "Sin sesión", version: APP_VERSION, hp: fb.hp })
       });
       let d = {}; try { d = await r.json(); } catch (e) {}
-      if (!r.ok || !d.success) { console.error("Web3Forms:", r.status, d); const m = String(d.message || ""); throw new Error(m || ("HTTP " + r.status)); }
+      if (!r.ok || !d.ok) { console.error("Feedback:", r.status, d); throw new Error(r.status === 429 ? "rate" : (d.error || "HTTP " + r.status)); }
       try { localStorage.setItem("tuki.fbLast", JSON.stringify(Date.now())); } catch (e) {}
       setFb({ type: "idea", msg: "", email: "", hp: "" });
       say("¡Gracias! Recibimos tu mensaje");
     } catch (e) {
       console.error("Feedback error:", e);
       const m = String((e && e.message) || "").toLowerCase();
-      const why = m.includes("access key") || m.includes("invalid") ? "La Access Key es inválida o no está activada" : (m.includes("domain") || m.includes("origin") ? "Dominio no permitido en Web3Forms" : (m.includes("failed to fetch") || m.includes("networkerror") || m.includes("load failed") ? "Conexión bloqueada (bloqueador de anuncios o política del servidor)" : (e && e.message) || "Error desconocido"));
-      say("No se pudo enviar: " + why);
+      say("No se pudo enviar: " + (m === "rate" ? "demasiados mensajes, espera unos minutos" : m.includes("fetch") || m.includes("network") || m.includes("load failed") ? "sin conexión con el servidor" : (e && e.message) || "error desconocido"));
     }
     setFbBusy(false);
   };
