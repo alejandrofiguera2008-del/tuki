@@ -452,7 +452,7 @@ function App() {
     if (!cur || !playing) return;
     setHist(l => { if (l[0] && l[0].id === cur.id) return l; const n = [histSlim(cur), ...l.filter(x => x.id !== cur.id)].slice(0, HIST_MAX); histSave(n); return n; });
   }, [cur && cur.id, playing]);
-  const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), 2200); };
+  const say = (t) => { setToast(t); clearTimeout(say.t); say.t = setTimeout(() => setToast(""), t.length > 45 ? 5000 : 2200); };
   const sendFeedback = async () => {
     const msg = fb.msg.trim(), reply = (fb.email || (acct && acct.email) || "").trim();
     if (fb.hp) return; // trampa anti-bots: si está lleno, se ignora
@@ -473,12 +473,17 @@ function App() {
           ...(reply ? { email: reply, responder_a: reply } : {}), botcheck: ""
         })
       });
-      const d = await r.json();
-      if (!r.ok || !d.success) throw new Error("fail");
+      let d = {}; try { d = await r.json(); } catch (e) {}
+      if (!r.ok || !d.success) { console.error("Web3Forms:", r.status, d); const m = String(d.message || ""); throw new Error(m || ("HTTP " + r.status)); }
       try { localStorage.setItem("tuki.fbLast", JSON.stringify(Date.now())); } catch (e) {}
       setFb({ type: "idea", msg: "", email: "", hp: "" });
       say("¡Gracias! Recibimos tu mensaje");
-    } catch (e) { say("No se pudo enviar. Inténtalo de nuevo o escribe al correo de soporte"); }
+    } catch (e) {
+      console.error("Feedback error:", e);
+      const m = String((e && e.message) || "").toLowerCase();
+      const why = m.includes("access key") || m.includes("invalid") ? "La Access Key es inválida o no está activada" : (m.includes("domain") || m.includes("origin") ? "Dominio no permitido en Web3Forms" : (m.includes("failed to fetch") || m.includes("networkerror") || m.includes("load failed") ? "Conexión bloqueada (bloqueador de anuncios o política del servidor)" : (e && e.message) || "Error desconocido"));
+      say("No se pudo enviar: " + why);
+    }
     setFbBusy(false);
   };
 
